@@ -122,3 +122,27 @@ New crate `vpnlite-gui 0.2.0` (eframe 0.38.1, glow renderer) builds to
 - `logic()` (called by eframe even when hidden) polls worker/tray events and refreshes the tray
   tooltip; `ui()` draws. eframe 0.38 split `App::logic` from `App::ui`.
 - New dependency: tray 0.1.2 (MIT). Rebuilt GUI size 5,967,360 bytes.
+
+## v0.3.0 GitHub publishing validation
+
+- Public repository: https://github.com/yc-2018/sslvpn-lite (created via `gh repo create yc-2018/sslvpn-lite --public`).
+  Initial commit `ad9d1ee`; 67 tracked files. Pre-commit scan of staged files found no real
+  gateway/account/fingerprint/tunnel-IP values. Local-only `dist/`, `reference/`, `tools/`,
+  `target/`, `default_profile.json`, `Connect.cmd`, `Probe.cmd` are gitignored.
+- README screenshots are regenerated with synthetic data only: `vpn.example.com`, port `443`,
+  `alice`, demo IP `10.0.0.5`, fake 64-hex pin and demo routes `10.20.0.0/24` etc.
+  They also show `v0.3.0`, `检测更新` and `问题反馈` in the top-right.
+- GUI v0.3.0 has top-right version `v0.3.0`; “问题反馈” opens
+  `https://github.com/yc-2018/sslvpn-lite/issues/new`; “检测更新” runs (background thread)
+  `curl.exe -sS -L --max-time 15 -H "User-Agent: ssl-vpn-lite/0.3.0" -H "Accept: application/vnd.github+json"
+  https://api.github.com/repos/yc-2018/sslvpn-lite/releases/latest` and compares tag semver.
+  After the release existed, the same API call returned `tag_name=v0.3.0` and
+  `html_url=https://github.com/yc-2018/sslvpn-lite/releases/tag/v0.3.0`.
+- GitHub Actions workflow `.github/workflows/release.yml`: tag `v0.3.0` push → run
+  `52125044013` succeeded in 4m40s (all 10 jobs steps success): MSVC build, Wintun download +
+  SHA-256 check, zip assembly, artifact upload, GitHub Release publish.
+- Release: https://github.com/yc-2018/sslvpn-lite/releases/tag/v0.3.0 with
+  `sslvpn-lite-v0.3.0-windows-x64.zip` (5,356,959 bytes) and `SHA256SUMS.txt`.
+  Downloaded zip SHA-256 `743a724c3ad1ade04a3c832432eb48a542b9abf5edc1daf7e6a1e5b9a7f63ba7`
+  matches the published file; zip contains sslvpn-lite-gui.exe, sslvpn-lite.exe,
+  vpnconnect-helper.exe, wintun.dll, wintun-LICENSE.txt, README, license and demo profile.
