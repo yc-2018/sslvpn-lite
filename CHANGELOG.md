@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.3.3
+
+- Enable the real Windows system clipboard: selected text in gateway/port/account fields can now be copied with Ctrl+C and pasted into other apps.
+- Add always-enabled "快速复制" buttons for gateway address, port and account.
+- Automatic first-use certificate pinning: when an untrusted gateway certificate is refused and no pin is saved, fill and save its SHA-256 digest and automatically retry once; existing mismatched pins are still not replaced silently.
+- Clarify the advanced certificate field and why a trusted gateway certificate needs no manual fingerprint.
+
 ## v0.3.2
 
 - GUI is now distributed as exactly one file: `dist/sslvpn-lite.exe`; helper and Wintun are embedded, and the GitHub Release attaches only that EXE.

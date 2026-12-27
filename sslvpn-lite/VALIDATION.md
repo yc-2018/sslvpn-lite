@@ -182,3 +182,20 @@ New crate `vpnlite-gui 0.2.0` (eframe 0.38.1, glow renderer) builds to
   screenshot on the 100% monitor with all fields and password toggle visible.
 - Tray: right-click event is distinguished from left-click; a native Win32 popup menu was observed
   opening (window class `#32768`) with "显示主窗口" and "退出并断开连接".
+
+## v0.3.3 clipboard / automatic certificate validation
+
+- `eframe` now enables the `clipboard` feature (which enables `egui-winit/clipboard` and the
+  Windows `arboard` backend). Previously the app only used egui-winit's private fallback clipboard,
+  so selections and Ctrl+C could not be pasted into other applications.
+- Demo test (synthetic `vpn.example.com` / `443` / `alice` only): selected the gateway field,
+  pressed Ctrl+A and Ctrl+C; the Windows clipboard read back `vpn.example.com`.
+- Demo test: clicking the three "快速复制" buttons read back `vpn.example.com`, `443`, `alice`
+  from the Windows clipboard in order.
+- Automatic certificate pinning: used a temporary copy of settings with `pin` cleared (real values
+  were never printed or committed). Launched the GUI with `--autostart`; after the first rejected
+  certificate the pin became 64 hex characters automatically, the connection was retried once, and
+  the `VPN Connect` adapter came Up with helper extracted to
+  `%LOCALAPPDATA%\SSLVPNLite\bin\0.3.3\`. Disconnect exited 0 and left 0 adapters.
+- Existing saved pin that does not match a changed gateway certificate is still not replaced
+  automatically and requires explicit user confirmation.

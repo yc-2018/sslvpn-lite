@@ -91,6 +91,8 @@ struct App {
     events_tx: Sender<UiEvent>,
     events_rx: Receiver<UiEvent>,
     auto_connect_once: bool,
+    auto_pin_retry_pending: bool,
+    auto_pin_retry_used: bool,
     screenshot_path: Option<String>,
     screenshot_delay: Duration,
     screenshot_done: bool,
@@ -158,6 +160,8 @@ impl App {
             events_tx,
             events_rx,
             auto_connect_once: false,
+            auto_pin_retry_pending: false,
+            auto_pin_retry_used: false,
             screenshot_path: std::env::var("SSLVPN_LITE_SCREENSHOT").ok(),
             screenshot_delay: Duration::from_millis(
                 std::env::var("SSLVPN_LITE_SCREENSHOT_DELAY_MS")
@@ -264,10 +268,18 @@ impl App {
     }
 
     fn start_connection(&mut self) {
+        self.start_connection_inner(false);
+    }
+
+    fn start_connection_inner(&mut self, auto_pin_retry: bool) {
         if self.worker.is_some() {
             return;
         }
-        self.notice = None;
+        if !auto_pin_retry {
+            self.auto_pin_retry_pending = false;
+            self.auto_pin_retry_used = false;
+            self.notice = None;
+        }
         let host = self.host.trim().to_string();
         let username = self.username.trim().to_string();
         if host.is_empty() || username.is_empty() {
@@ -319,13 +331,18 @@ impl App {
         self.phase = Phase::Connecting;
         self.detail = "正在登录并协商 SSL-VPN 隧道…".into();
         self.bandwidth = (0, 0);
-        self.push_log("开始连接…");
+        self.push_log(if auto_pin_retry {
+            "证书指纹已自动固定，正在重试连接…"
+        } else {
+            "开始连接…"
+        });
         self.worker = Some(worker::start(config, self.events_tx.clone()));
     }
 
     fn request_stop(&mut self) {
         if let Some(worker) = &self.worker {
             let _ = worker.command.send(WorkerCommand::Stop);
+            self.auto_pin_retry_pending = false;
             self.phase = Phase::Disconnecting;
             self.detail = "正在断开并恢复网络…".into();
         }
@@ -398,11 +415,26 @@ impl App {
                         self.phase = Phase::Error;
                         self.detail = reason.clone();
                         if let Some(digest) = cert_digest {
+                            let pin_was_empty = self.pin.trim().is_empty();
+                            let valid_digest = digest.len() == 64
+                                && digest.bytes().all(|byte| byte.is_ascii_hexdigit());
                             self.pin = digest.clone();
-                            self.set_notice(
-                                format!("证书不受系统信任。已填入 SHA-256 指纹 {digest}，确认是公司网关后再次点连接。"),
-                                false,
-                            );
+                            if pin_was_empty && valid_digest && !self.auto_pin_retry_used {
+                                self.auto_pin_retry_used = true;
+                                self.auto_pin_retry_pending = true;
+                                self.phase = Phase::Connecting;
+                                self.detail = "证书不受系统信任，已自动固定指纹，正在重新连接…".into();
+                                self.set_notice(
+                                    format!("已自动固定网关证书 SHA-256 指纹 {digest}，正在重试连接。"),
+                                    true,
+                                );
+                                self.push_log("网关证书不受系统信任，已自动固定 SHA-256 指纹并重试一次。");
+                            } else {
+                                self.set_notice(
+                                    format!("证书与已保存的指纹不一致。已填入新的 SHA-256 指纹 {digest}，请确认是公司网关后再次点连接。"),
+                                    false,
+                                );
+                            }
                         }
                     } else {
                         self.phase = Phase::Idle;
@@ -419,7 +451,14 @@ impl App {
                     if let Some(worker) = self.worker.take() {
                         let _ = worker.join.join();
                     }
-                    if self.phase == Phase::Connecting {
+                    if self.auto_pin_retry_pending {
+                        self.auto_pin_retry_pending = false;
+                        self.start_connection_inner(true);
+                        if self.worker.is_some() {
+                            self.phase = Phase::Connecting;
+                            self.detail = "证书已自动固定，正在重新连接…".into();
+                        }
+                    } else if self.phase == Phase::Connecting {
                         self.phase = Phase::Error;
                         self.detail = "连接已结束".into();
                     }
@@ -516,19 +555,32 @@ impl App {
                         ui.checkbox(&mut self.auto_reconnect, "断线后自动重连");
                         ui.checkbox(&mut self.auto_start, "开机自动启动");
 
-                        egui::CollapsingHeader::new("高级：服务器证书 SHA-256 指纹（可选）")
+                        egui::CollapsingHeader::new("高级：服务器证书指纹（通常无需填写）")
                             .default_open(!self.pin.is_empty())
                             .show(ui, |ui| {
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.pin)
                                         .desired_width(f32::INFINITY)
-                                        .hint_text("64 位十六进制；不受系统信任的自签名证书填这里"),
+                                        .hint_text("留空自动处理；仅证书更换或手动覆盖时填 64 位 SHA-256"),
                                 );
-                                ui.label(RichText::new("证书指纹只用于固定这家网关的证书，不等同于关闭 TLS 校验。").small().color(GREY));
+                                ui.label(RichText::new("首次遇到不受信任的证书会自动固定并重试一次；已有指纹与网关不匹配时不会静默更换。这是证书固定，不是关闭 TLS 校验。").small().color(GREY));
                             });
                     });
 
-            ui.add_space(10.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("快速复制：").small().color(GREY));
+                        if ui.small_button("网关地址").on_hover_text("复制到系统剪贴板").clicked() {
+                            ui.ctx().copy_text(self.host.clone());
+                        }
+                        if ui.small_button("端口").on_hover_text("复制到系统剪贴板").clicked() {
+                            ui.ctx().copy_text(self.port.clone());
+                        }
+                        if ui.small_button("账号").on_hover_text("复制到系统剪贴板").clicked() {
+                            ui.ctx().copy_text(self.username.clone());
+                        }
+                    });
+
+                    ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
                 if self.worker.is_some() {
                     let label = if self.phase == Phase::Disconnecting { "正在断开…" } else { "断开连接" };
