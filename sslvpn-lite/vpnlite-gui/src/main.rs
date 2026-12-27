@@ -567,19 +567,6 @@ impl App {
                             });
                     });
 
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("快速复制：").small().color(GREY));
-                        if ui.small_button("网关地址").on_hover_text("复制到系统剪贴板").clicked() {
-                            ui.ctx().copy_text(self.host.clone());
-                        }
-                        if ui.small_button("端口").on_hover_text("复制到系统剪贴板").clicked() {
-                            ui.ctx().copy_text(self.port.clone());
-                        }
-                        if ui.small_button("账号").on_hover_text("复制到系统剪贴板").clicked() {
-                            ui.ctx().copy_text(self.username.clone());
-                        }
-                    });
-
                     ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
                 if self.worker.is_some() {
@@ -938,6 +925,85 @@ fn native_show_window() {
     }
 }
 
+const SINGLE_INSTANCE_MUTEX: &str = "Local\\SSLVPNLite.SingleInstance";
+
+/// Bring the already-running GUI back to the foreground. This also handles
+/// windows hidden with "hide to tray" and older builds without the mutex.
+fn activate_existing_window() -> bool {
+    let hwnd = main_window_handle();
+    if hwnd.is_null() {
+        return false;
+    }
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(
+            hwnd,
+            windows_sys::Win32::UI::WindowsAndMessaging::SW_RESTORE,
+        );
+        windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(
+            hwnd,
+            windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+        );
+        windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
+        if windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() != hwnd {
+            windows_sys::Win32::UI::WindowsAndMessaging::FlashWindow(hwnd, 1);
+        }
+    }
+    true
+}
+
+/// A normal, non-minimized window can be left in place when a second launch
+/// happens. Hidden-to-tray and minimized windows need the elevated instance
+/// to restore them, because Windows blocks ShowWindow across integrity levels.
+fn existing_window_is_easy_to_activate() -> bool {
+    let hwnd = main_window_handle();
+    if hwnd.is_null() {
+        return false;
+    }
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible(hwnd) != 0
+            && windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(hwnd) == 0
+    }
+}
+
+/// Claim the per-session mutex. Returns false when another instance owns it;
+/// in that case the mutex owner is activated and the new process must exit.
+fn claim_single_instance() -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+
+    // Also cover an older build that predates the named mutex, or a window
+    // created but not yet visible during the launch race.
+    if activate_existing_window() {
+        return false;
+    }
+    let name = wide(SINGLE_INSTANCE_MUTEX);
+    unsafe {
+        let handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+        if handle.is_null() {
+            // Fail open: a broken mutex must never prevent the VPN client from starting.
+            return true;
+        }
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            CloseHandle(handle);
+            activate_existing_window();
+            return false;
+        }
+        // The handle is intentionally kept open until this process exits.
+        true
+    }
+}
+
+fn is_maintenance_invocation(args: &[String]) -> bool {
+    args.iter().any(|arg| {
+        matches!(
+            arg.as_str(),
+            "--set-autostart-on"
+                | "--set-autostart-off"
+                | "--autostart-check"
+        )
+    })
+}
+
 const TRAY_MENU_SHOW: usize = 1001;
 const TRAY_MENU_QUIT: usize = 1002;
 
@@ -1021,6 +1087,13 @@ fn main() {
     if args.iter().any(|a| a == "--credential-check") {
         std::process::exit(credential_test(false));
     }
+    let maintenance = is_maintenance_invocation(&args);
+    // Avoid a UAC prompt for a second normal launch when the first GUI already
+    // exists. After elevation the mutex below closes the remaining race.
+    if !maintenance && !is_elevated() && existing_window_is_easy_to_activate() {
+        activate_existing_window();
+        return;
+    }
     if maybe_elevate(&args) {
         return;
     }
@@ -1032,6 +1105,9 @@ fn main() {
     }
     if args.iter().any(|a| a == "--autostart-check") {
         std::process::exit(if autostart::is_enabled() { 0 } else { 1 });
+    }
+    if !maintenance && !claim_single_instance() {
+        return;
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {

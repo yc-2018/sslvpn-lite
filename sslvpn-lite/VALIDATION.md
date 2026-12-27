@@ -190,8 +190,8 @@ New crate `vpnlite-gui 0.2.0` (eframe 0.38.1, glow renderer) builds to
   so selections and Ctrl+C could not be pasted into other applications.
 - Demo test (synthetic `vpn.example.com` / `443` / `alice` only): selected the gateway field,
   pressed Ctrl+A and Ctrl+C; the Windows clipboard read back `vpn.example.com`.
-- Demo test: clicking the three "快速复制" buttons read back `vpn.example.com`, `443`, `alice`
-  from the Windows clipboard in order.
+- Quick-copy buttons were also tested, then removed from the UI at the user's request; Ctrl+C
+  remains the copy path.
 - Automatic certificate pinning: used a temporary copy of settings with `pin` cleared (real values
   were never printed or committed). Launched the GUI with `--autostart`; after the first rejected
   certificate the pin became 64 hex characters automatically, the connection was retried once, and
@@ -199,3 +199,8 @@ New crate `vpnlite-gui 0.2.0` (eframe 0.38.1, glow renderer) builds to
   `%LOCALAPPDATA%\SSLVPNLite\bin\0.3.3\`. Disconnect exited 0 and left 0 adapters.
 - Existing saved pin that does not match a changed gateway certificate is still not replaced
   automatically and requires explicit user confirmation.
+- Single-instance test: launched one demo GUI, then launched the same EXE again; process count
+  stayed 1. Hid the window with `ShowWindow(SW_HIDE)`, launched again: still 1 process, and the
+  original window became visible again. The non-elevated pre-check exits immediately when the
+  existing window is normal; hidden/minimized windows go through elevation so Windows allows the
+  existing elevated process to restore its window.
