@@ -2289,7 +2289,7 @@ dependencies = [
 
 [[package]]
 name = "sslvpn-lite-gui"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "eframe",
  "image",
@@ -2297,6 +2297,7 @@ dependencies = [
  "serde_json",
  "tray",
  "windows-sys 0.61.2",
+ "winit",
 ]
 
 [[package]]

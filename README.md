@@ -12,22 +12,22 @@
 
 - 原生 Windows GUI（Rust + eframe/egui），中文正常显示，无控制台黑框
 - 保存账号和密码：密码存 Windows 凭据管理器，不写明文到设置文件
-- 断线自动重连、手动断开 / 隐藏到托盘（关闭窗口不断线，点托盘图标恢复）
+- 断线自动重连、手动断开 / 隐藏到托盘（关闭窗口不断线，点托盘图标恢复；右键托盘可退出）
 - 开机自动启动（当前用户登录任务）
 - 右上角版本号、问题反馈（GitHub Issues）、检测更新（GitHub Releases latest）
-- CLI + `--probe` 协议冒烟测试；Windows x64；IPv4；只支持 FortiGate SSL-VPN 的 PPP 路径
+- 源码构建的 CLI + `--probe` 协议冒烟测试；Windows x64；IPv4；只支持 FortiGate SSL-VPN 的 PPP 路径
 
 ## 下载
 
 到 [GitHub Releases](https://github.com/yc-2018/sslvpn-lite/releases) 直接下载 **`sslvpn-lite.exe`**（单文件，已内嵌 helper 和 wintun.dll，无需解压）。
-另有可选 `sslvpn-lite-cli.exe` 和 `SHA256SUMS.txt`。
+发布页只有一个 `sslvpn-lite.exe`，不需要再下载或放置其他文件。
 
 ## 快速开始（GUI）
 
 1. 双击下载的 `sslvpn-lite.exe`，允许管理员权限
 2. 填网关地址、端口、账号、密码，点“连接”
 3. 勾选“保存账号和密码”可下次直接连；“断线后自动重连”默认开
-4. 点右上角 X 只是隐藏到托盘，连接继续；托盘图标单击/双击恢复窗口；退出点界面里的“退出”
+4. 点右上角 X 只是隐藏到托盘，连接继续；托盘图标单击/双击恢复窗口；右键托盘菜单可选择“显示主窗口”或“退出并断开连接”
 
 详细说明见 [`sslvpn-lite/README.md`](sslvpn-lite/README.md)，
 验证记录见 [`sslvpn-lite/VALIDATION.md`](sslvpn-lite/VALIDATION.md)。
@@ -38,7 +38,7 @@
 .\sslvpn-lite\build.ps1
 ```
 
-`build.ps1` 会先编 helper、下载并校验官方 Wintun，再把二者嵌入 `target\release\sslvpn-lite-gui.exe`。
+`build.ps1` 会先编 helper、下载并校验官方 Wintun，再把二者嵌入并输出唯一的 `dist\sslvpn-lite.exe`。
 GitHub Actions 在推送 `v*` tag 时会用 Windows runner 自动构建并发布到 GitHub Releases（见
 [`.github/workflows/release.yml`](.github/workflows/release.yml)）。
 

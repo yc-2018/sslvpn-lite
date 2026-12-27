@@ -3,13 +3,29 @@ use std::path::PathBuf;
 
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
-    let dist = manifest.parent().expect("crate directory").join("dist");
+    let root = manifest.parent().expect("crate directory");
+    let dist = root.join("dist");
+    let target = root.join("target");
     let helper = env::var_os("SSLVPN_LITE_HELPER_BIN")
         .map(PathBuf::from)
-        .unwrap_or_else(|| dist.join("vpnconnect-helper.exe"));
+        .unwrap_or_else(|| {
+            let packaged = dist.join("vpnconnect-helper.exe");
+            if packaged.is_file() {
+                packaged
+            } else {
+                target.join("release").join("vpnconnect-helper.exe")
+            }
+        });
     let wintun = env::var_os("SSLVPN_LITE_WINTUN_DLL")
         .map(PathBuf::from)
-        .unwrap_or_else(|| dist.join("wintun.dll"));
+        .unwrap_or_else(|| {
+            let packaged = dist.join("wintun.dll");
+            if packaged.is_file() {
+                packaged
+            } else {
+                target.join("wintun").join("wintun.dll")
+            }
+        });
     for path in [&helper, &wintun] {
         println!("cargo:rerun-if-changed={}", path.display());
         if !path.is_file() {

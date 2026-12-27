@@ -12,6 +12,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, RichText};
+use winit::dpi::LogicalSize;
 use worker::{ConnectConfig, UiEvent, WorkerCommand, WorkerHandle};
 
 const BLUE: Color32 = Color32::from_rgb(36, 99, 170);
@@ -19,6 +20,8 @@ const GREEN: Color32 = Color32::from_rgb(22, 130, 72);
 const ORANGE: Color32 = Color32::from_rgb(190, 110, 15);
 const RED: Color32 = Color32::from_rgb(185, 48, 48);
 const GREY: Color32 = Color32::from_rgb(95, 105, 117);
+const DEFAULT_WINDOW_SIZE: [f32; 2] = [720.0, 600.0];
+const MIN_WINDOW_SIZE: [f32; 2] = [460.0, 360.0];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -49,6 +52,22 @@ impl Phase {
             Self::Error => RED,
         }
     }
+}
+
+fn form_row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        let label_width = 76.0;
+        ui.add_sized(
+            [label_width, 22.0],
+            egui::Label::new(RichText::new(label).strong()),
+        );
+        let width = ui.available_width().max(120.0);
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, 24.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| add(ui),
+        );
+    });
 }
 
 struct App {
@@ -91,6 +110,17 @@ impl App {
     fn new(cc: &eframe::CreationContext<'_>, autostart: bool) -> Self {
         install_fonts(&cc.egui_ctx);
         cc.egui_ctx.set_visuals(egui::Visuals::light());
+        // `egui-winit` applies `ViewportBuilder::with_min_inner_size` as a physical size
+        // calculated for the monitor the window was created on. winit keeps physical minimum
+        // sizes unchanged across DPI changes, which would leave a 200%-scaled minimum on a
+        // 100%-scaled monitor. Set the minimum in logical points here; winit re-scales it after
+        // every `WM_DPICHANGED`.
+        if let Some(window) = cc.winit_window() {
+            window.set_min_inner_size(Some(LogicalSize::new(
+                MIN_WINDOW_SIZE[0],
+                MIN_WINDOW_SIZE[1],
+            )));
+        }
         let saved = settings::load();
         let password = if saved.remember_password {
             credstore::read().unwrap_or_default()
@@ -410,96 +440,96 @@ impl App {
         let old_auto_start = self.auto_start;
 
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.set_min_width(760.0);
-            ui.horizontal(|ui| {
-                ui.heading(RichText::new("SSL VPN Lite").size(30.0).strong().color(BLUE));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("问题反馈").clicked() { feedback_clicked = true; }
-                    if ui.button("检测更新").clicked() { update_clicked = true; }
-                    ui.label(RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).color(GREY));
-                });
-            });
-            ui.label(RichText::new("极简 FortiGate SSL-VPN 客户端 · 网关、端口、账号、密码").color(GREY));
-            if let Some(status) = &self.update_status {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(status).color(BLUE));
-                    if self.update_url.is_some() && ui.button("打开发行页").clicked() { release_clicked = true; }
-                });
-            }
-            ui.add_space(8.0);
-
-            ui.group(|ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("●").size(24.0).color(self.phase.color()));
-                    ui.heading(RichText::new(self.phase.title()).color(self.phase.color()));
-                    if self.phase == Phase::Connected {
-                        ui.label(format!("↓ {}   ↑ {}", format_bytes(self.bandwidth.0), format_bytes(self.bandwidth.1)));
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.heading(RichText::new("SSL VPN Lite").size(28.0).strong().color(BLUE));
+                        ui.label(RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).color(GREY));
+                        if ui.button("检测更新").clicked() { update_clicked = true; }
+                        if ui.button("问题反馈").clicked() { feedback_clicked = true; }
+                    });
+                    ui.label(RichText::new("极简 FortiGate SSL-VPN 客户端 · 网关、端口、账号、密码").color(GREY));
+                    if let Some(status) = &self.update_status {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new(status).color(BLUE));
+                            if self.update_url.is_some() && ui.button("打开发行页").clicked() { release_clicked = true; }
+                        });
                     }
-                });
-                if !self.detail.is_empty() {
-                    ui.label(&self.detail);
-                }
-                if let Some(notice) = &self.notice {
-                    ui.label(RichText::new(notice).color(if self.notice_ok { GREEN } else { RED }));
-                }
-            });
-            ui.add_space(10.0);
+                    ui.add_space(8.0);
 
-            let editable = self.worker.is_none();
-            ui.add_enabled_ui(editable, |ui| {
-                egui::Grid::new("connection_fields")
-                    .num_columns(2)
-                    .spacing([18.0, 10.0])
-                    .show(ui, |ui| {
-                        ui.label(RichText::new("网关地址").strong());
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.host)
-                                .desired_width(470.0)
-                                .hint_text("公司 VPN 网关地址，例如 vpn.example.com"),
-                        );
-                        ui.end_row();
+                    ui.group(|ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new("●").size(24.0).color(self.phase.color()));
+                            ui.heading(RichText::new(self.phase.title()).color(self.phase.color()));
+                            if self.phase == Phase::Connected {
+                                ui.label(format!("↓ {}   ↑ {}", format_bytes(self.bandwidth.0), format_bytes(self.bandwidth.1)));
+                            }
+                        });
+                        if !self.detail.is_empty() {
+                            ui.label(&self.detail);
+                        }
+                        if let Some(notice) = &self.notice {
+                            ui.label(RichText::new(notice).color(if self.notice_ok { GREEN } else { RED }));
+                        }
+                    });
+                    ui.add_space(10.0);
 
-                        ui.label(RichText::new("端口").strong());
-                        ui.add(egui::TextEdit::singleline(&mut self.port).desired_width(100.0));
-                        ui.end_row();
-
-                        ui.label(RichText::new("账号").strong());
-                        ui.add(egui::TextEdit::singleline(&mut self.username).desired_width(470.0));
-                        ui.end_row();
-
-                        ui.label(RichText::new("密码").strong());
-                        ui.horizontal(|ui| {
+                    let editable = self.worker.is_none();
+                    ui.add_enabled_ui(editable, |ui| {
+                        form_row(ui, "网关地址", |ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.host)
+                                    .desired_width(f32::INFINITY)
+                                    .hint_text("公司 VPN 网关地址，例如 vpn.example.com"),
+                            );
+                        });
+                        form_row(ui, "端口", |ui| {
+                            ui.add_sized(
+                                [140.0, 24.0],
+                                egui::TextEdit::singleline(&mut self.port),
+                            );
+                        });
+                        form_row(ui, "账号", |ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.username)
+                                    .desired_width(f32::INFINITY),
+                            );
+                        });
+                        form_row(ui, "密码", |ui| {
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.password)
-                                    .desired_width(380.0)
+                                    .desired_width(f32::INFINITY)
                                     .password(!self.show_password),
                             );
+                        });
+                        ui.horizontal(|ui| {
+                            ui.add_space(84.0);
                             ui.checkbox(&mut self.show_password, "显示密码");
                         });
-                        ui.end_row();
-                    });
 
-                ui.add_space(4.0);
-                ui.checkbox(&mut self.remember_password, "保存账号和密码（密码写入 Windows 凭据管理器）");
-                ui.checkbox(&mut self.auto_reconnect, "断线后自动重连");
-                let auto_response = ui.checkbox(&mut self.auto_start, "开机自动启动（登录 Windows 后自动连接）");
-                let _ = auto_response;
+                        ui.add_space(4.0);
+                        ui.checkbox(&mut self.remember_password, "保存账号和密码");
+                        ui.label(RichText::new("密码写入 Windows 凭据管理器").small().color(GREY));
+                        ui.checkbox(&mut self.auto_reconnect, "断线后自动重连");
+                        ui.checkbox(&mut self.auto_start, "开机自动启动");
 
-                egui::CollapsingHeader::new("高级：服务器证书 SHA-256 指纹（可选）")
-                    .default_open(!self.pin.is_empty())
-                    .show(ui, |ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.pin)
-                                .desired_width(600.0)
-                                .hint_text("64 位十六进制；不受系统信任的自签名证书填这里"),
-                        );
-                        ui.label(RichText::new("证书指纹只用于固定这家网关的证书，不等同于关闭 TLS 校验。").small().color(GREY));
+                        egui::CollapsingHeader::new("高级：服务器证书 SHA-256 指纹（可选）")
+                            .default_open(!self.pin.is_empty())
+                            .show(ui, |ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.pin)
+                                        .desired_width(f32::INFINITY)
+                                        .hint_text("64 位十六进制；不受系统信任的自签名证书填这里"),
+                                );
+                                ui.label(RichText::new("证书指纹只用于固定这家网关的证书，不等同于关闭 TLS 校验。").small().color(GREY));
+                            });
                     });
-            });
 
             ui.add_space(10.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if self.worker.is_some() {
                     let label = if self.phase == Phase::Disconnecting { "正在断开…" } else { "断开连接" };
                     if ui
@@ -529,19 +559,20 @@ impl App {
                 ui.label(RichText::new("设置文件: %APPDATA%\\SSLVPNLite\\settings.json").small().color(GREY));
             });
 
-            ui.add_space(12.0);
-            ui.separator();
-            ui.label(RichText::new("运行日志").strong());
-            egui::ScrollArea::vertical()
-                .max_height(220.0)
-                .stick_to_bottom(true)
-                .show(ui, |ui| {
-                    if self.logs.is_empty() {
-                        ui.label(RichText::new("（暂无）").color(GREY));
-                    }
-                    for line in &self.logs {
-                        ui.label(RichText::new(line).monospace().size(12.0).color(Color32::from_rgb(60, 72, 85)));
-                    }
+                    ui.add_space(12.0);
+                    ui.separator();
+                    ui.label(RichText::new("运行日志").strong());
+                    egui::ScrollArea::vertical()
+                        .max_height(220.0)
+                        .stick_to_bottom(true)
+                        .show(ui, |ui| {
+                            if self.logs.is_empty() {
+                                ui.label(RichText::new("（暂无）").color(GREY));
+                            }
+                            for line in &self.logs {
+                                ui.label(RichText::new(line).monospace().size(12.0).color(Color32::from_rgb(60, 72, 85)));
+                            }
+                        });
                 });
         });
 
@@ -598,15 +629,44 @@ impl eframe::App for App {
         }
         while let Ok(event) = tray::TrayIconEvent::receiver().try_recv() {
             let show = matches!(
-                event,
-                tray::TrayIconEvent::Click { button_state: tray::MouseButtonState::Up, .. }
-                    | tray::TrayIconEvent::DoubleClick { .. }
+                &event,
+                tray::TrayIconEvent::Click {
+                    button: tray::MouseButton::Left,
+                    button_state: tray::MouseButtonState::Up,
+                    ..
+                } | tray::TrayIconEvent::DoubleClick {
+                    button: tray::MouseButton::Left,
+                    ..
+                }
+            );
+            let open_menu = matches!(
+                &event,
+                tray::TrayIconEvent::Click {
+                    button: tray::MouseButton::Right,
+                    button_state: tray::MouseButtonState::Up,
+                    ..
+                }
             );
             if show {
                 self.hidden_to_tray = false;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 native_show_window();
+            }
+            if open_menu {
+                match show_tray_context_menu() {
+                    Some(TrayMenuChoice::Show) => {
+                        self.hidden_to_tray = false;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                        native_show_window();
+                    }
+                    Some(TrayMenuChoice::Quit) => {
+                        self.quitting = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    None => {}
+                }
             }
         }
         self.poll_events();
@@ -650,7 +710,7 @@ impl eframe::App for App {
             if let Some(path) = self.screenshot_path.clone() {
                 self.screenshot_done = true;
                 ui.ctx().request_screenshot(move |image| {
-                    let [width, height] = image.size();
+                    let [width, height] = image.resolution();
                     let mut rgba = Vec::with_capacity(width * height * 4);
                     for pixel in image.pixels() {
                         let [r, g, b, a] = pixel.to_array();
@@ -826,6 +886,62 @@ fn native_show_window() {
     }
 }
 
+const TRAY_MENU_SHOW: usize = 1001;
+const TRAY_MENU_QUIT: usize = 1002;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TrayMenuChoice {
+    Show,
+    Quit,
+}
+
+/// The `tray` crate only emits click events; use a native Win32 popup menu for
+/// the right-click menu. Returns `None` when the menu is cancelled.
+fn show_tray_context_menu() -> Option<TrayMenuChoice> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, PostMessageW, SetForegroundWindow,
+        TrackPopupMenu, MF_SEPARATOR, MF_STRING, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+        WM_NULL,
+    };
+
+    let hwnd = main_window_handle();
+    if hwnd.is_null() {
+        return None;
+    }
+    unsafe {
+        let menu = CreatePopupMenu();
+        if menu.is_null() {
+            return None;
+        }
+        let show = wide("显示主窗口");
+        let quit = wide("退出并断开连接");
+        AppendMenuW(menu, MF_STRING, TRAY_MENU_SHOW, show.as_ptr());
+        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+        AppendMenuW(menu, MF_STRING, TRAY_MENU_QUIT, quit.as_ptr());
+
+        let mut point = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+        GetCursorPos(&mut point);
+        SetForegroundWindow(hwnd);
+        // TPM_RETURNCMD makes TrackPopupMenu return the selected command id.
+        let command = TrackPopupMenu(
+            menu,
+            TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+            point.x,
+            point.y,
+            0,
+            hwnd,
+            std::ptr::null(),
+        );
+        DestroyMenu(menu);
+        PostMessageW(hwnd, WM_NULL, 0, 0);
+        match command as usize {
+            TRAY_MENU_SHOW => Some(TrayMenuChoice::Show),
+            TRAY_MENU_QUIT => Some(TrayMenuChoice::Quit),
+            _ => None,
+        }
+    }
+}
+
 fn credential_test(save: bool) -> i32 {
     let saved = settings::load();
     if save {
@@ -873,8 +989,8 @@ fn main() {
     let autostart = args.iter().any(|a| a == "--autostart");
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([840.0, 700.0])
-            .with_min_inner_size([780.0, 620.0]),
+            .with_inner_size(DEFAULT_WINDOW_SIZE),
+        persist_window: false,
         ..Default::default()
     };
     let result = eframe::run_native(

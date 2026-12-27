@@ -8,10 +8,9 @@
 
 从 [GitHub Releases](https://github.com/yc-2018/sslvpn-lite/releases) **直接下载 `sslvpn-lite.exe`**（单文件 GUI，已内嵌 `vpnconnect-helper.exe` 与 `wintun.dll`，无需解压，也不需要旁边放文件）。
 
-- **`sslvpn-lite.exe` — 推荐的图形界面**：保存账号密码、断线自动重连、开机自动启动、托盘。
-- 可选 `sslvpn-lite-cli.exe` — 命令行交互版（脚本与 `--probe` 冒烟测试）。
+- **`sslvpn-lite.exe` — 图形界面**：保存账号密码、断线自动重连、开机自动启动、托盘。
 
-发布目录的另一个 `wintun-LICENSE.txt` 是内嵌 Wintun 0.14.1 的许可；`THIRD_PARTY_NOTICES.md` 说明 MIT 的 vpnconnect-helper 来源。
+发布页只有一个 `sslvpn-lite.exe`；Wintun 0.14.1 的许可在仓库 `licenses/wintun-LICENSE.txt`，`THIRD_PARTY_NOTICES.md` 说明 MIT 的 vpnconnect-helper 来源。
 
 ### 图形界面（推荐）
 
@@ -28,25 +27,25 @@
   登录 Windows 后以 `--autostart` 启动并自动连接（需要已经保存密码）；取消勾选会删除该任务。
 - 界面已实测：见 [`screenshots/gui-connected.png`](screenshots/gui-connected.png)（演示截图，所有值均为虚构）。
 - **托盘**：点右上角 X 或“隐藏到托盘”只隐藏窗口，连接和自动重连继续在后台运行；**单击/双击托盘图标**恢复窗口。
-  要彻底退出请点界面里的“退出”（会先断开并恢复网络）。
+  **右键托盘图标**会弹出菜单，可选择“显示主窗口”或“退出并断开连接”。界面里的“退出”也会先断开并恢复网络。
 - **没有黑色控制台窗口**：`vpnconnect-helper.exe` 是后台 VPN 引擎，由 GUI 用 `CREATE_NO_WINDOW` 隐藏启动；
   请不要单独运行或关闭它，它的生命周期由 GUI 管理。
-- **版本 / 反馈 / 更新**：右上角显示当前版本（v0.3.1）；「检测更新」后台读取 GitHub Releases latest API，有新版本时可打开发行页；「问题反馈」打开 GitHub Issues 新建页。
+- **版本 / 反馈 / 更新**：右上角显示当前版本（v0.3.2）；「检测更新」后台读取 GitHub Releases latest API，有新版本时可打开发行页；「问题反馈」打开 GitHub Issues 新建页。
 
 ### 命令行（兼容旧版）
 
-**完整隧道需要管理员权限**（创建 Wintun 虚拟网卡、修改路由/DNS）。在 `sslvpn-lite.exe` 所在目录打开管理员终端：
+**完整隧道需要管理员权限**（创建 Wintun 虚拟网卡、修改路由/DNS）。在源码构建的 `target\release` 目录打开管理员终端：
 
 ```powershell
-.\sslvpn-lite.exe
+.\target\release\sslvpn-lite.exe
 ```
 
-`sslvpn-lite-cli.exe` 依次询问网关地址 → 端口 → 账号 → 密码（输入时不回显）；连接成功显示隧道 IP；按 Enter 断开。
+从源码构建时可用 `cargo build --release -p sslvpn-lite` 生成命令行版（发布页不再附带 CLI）。它会依次询问网关地址 → 端口 → 账号 → 密码（输入时不回显）；连接成功显示隧道 IP；按 Enter 断开。
 
 也可以一条命令四项：
 
 ```powershell
-.\sslvpn-lite-cli.exe --host vpn.example.com --port 10443 --user alice --check
+.\target\release\sslvpn-lite.exe --host vpn.example.com --port 10443 --user alice --check
 ```
 
 密码会提示隐藏输入；也可先设 `$env:SSLVPN_LITE_PASSWORD` 环境变量，避免密码进入进程命令行。
@@ -80,7 +79,7 @@ sslvpn-lite/
   vpnlite/src/main.rs        极简前端：交互、命名管道、状态显示
   vpnlite-gui/src/           原生 GUI：设置/凭据管理器/自动重连/开机自启动
   helper/                    vpnconnect-helper 的 MIT 源码快照（见 THIRD_PARTY_NOTICES.md）
-  dist/                      构建好的 exe 与 wintun.dll
+  dist/                      唯一的单文件产物 sslvpn-lite.exe
   build.ps1                  从源码构建
   licenses/                  vpnconnect 的 MIT 许可原文
   THIRD_PARTY_NOTICES.md
@@ -115,7 +114,7 @@ https://github.com/walcew/vpnconnect/blob/main/docs/fortinet-protocol.md。本�
 .\build.ps1
 ```
 
-`build.ps1` 会：编 `vpnconnect-helper.exe` → 下载并校验 Wintun 0.14.1 → 把它们用 `include_bytes!` 嵌进 GUI → 生成单文件 `target\release\sslvpn-lite-gui.exe`。
+`build.ps1` 会：编 `vpnconnect-helper.exe` → 下载并校验 Wintun 0.14.1 → 把它们用 `include_bytes!` 嵌进 GUI → 生成唯一的单文件 `dist\sslvpn-lite.exe`。
 
 > 本机 w64devkit GCC 16.2 的 `libgcc.a` 需要复制一份到同目录 `libgcc_eh.a` 供 Rust GNU 链接器查找；
 > 这是 GCC 16 的命名差异，不是项目代码问题。

@@ -23,9 +23,10 @@ default full-tunnel path is unchanged. See `README.md`.
 
 ## Wintun
 
-`dist/wintun.dll` is the unmodified signed 0.14.1 x64 DLL from https://www.wintun.net/ (SHA-256
-07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51). It is distributed alongside this
-program under the Wintun prebuilt-binaries license in `dist/wintun-LICENSE.txt`. Do not modify it.
+The embedded `wintun.dll` is the unmodified signed 0.14.1 x64 DLL from https://www.wintun.net/
+(SHA-256 07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51). It is embedded in
+`sslvpn-lite.exe` at build time and used under the Wintun prebuilt-binaries license in
+`licenses/wintun-LICENSE.txt`. Do not modify it.
 
 ## Rust crates
 

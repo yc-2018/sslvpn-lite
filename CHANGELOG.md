@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.3.2
+
+- GUI is now distributed as exactly one file: `dist/sslvpn-lite.exe`; helper and Wintun are embedded, and the GitHub Release attaches only that EXE.
+- Window layout is responsive and scrollable: default 720x600, minimum 460x360, no more fixed 760px content width or oversized input fields.
+- Fixed multi-monitor DPI resizing: minimum window size is now stored in logical points and recalculated when moving between 200% and 100% monitors; resizing from window edges no longer jumps to a huge minimum size.
+- Tray right-click menu: "显示主窗口" / "退出并断开连接"; left-click still restores the window.
+
 ## v0.3.1
 
 - Release is now a single portable `sslvpn-lite.exe`: vpnconnect-helper and wintun.dll are embedded and extracted on first run.

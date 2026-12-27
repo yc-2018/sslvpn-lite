@@ -163,3 +163,22 @@ New crate `vpnlite-gui 0.2.0` (eframe 0.38.1, glow renderer) builds to
 - GitHub workflow changed to attach EXE directly: release assets `sslvpn-lite.exe` (single GUI),
   `sslvpn-lite-cli.exe` (optional CLI), wintun-LICENSE.txt, README, THIRD_PARTY_NOTICES, SHA256SUMS.
   No ZIP is produced for v0.3.1.
+
+## v0.3.2 single-EXE / responsive layout / tray menu validation
+
+- Distribution is now exactly one file: `dist/sslvpn-lite.exe` (10,132,480 bytes), with helper and
+  Wintun embedded. Empty-folder test: copied only that EXE to a temp folder; elevated `--autostart`
+  extracted `%LOCALAPPDATA%\SSLVPNLite\bin\0.3.2\{vpnconnect-helper.exe,wintun.dll}`, started the
+  helper, `VPN Connect` adapter was Up; `--disconnect` exited 0 and left 0 adapters.
+- Multi-monitor DPI root cause: egui-winit was converting `with_min_inner_size` to a physical size at
+  the creation DPI; winit keeps physical minimums fixed across `WM_DPICHANGED`, so a 200%-created
+  window retained a 1560x1240 minimum on a 100% monitor. Fix: no builder minimum; set the minimum
+  after creation as `LogicalSize(460, 360)`, which winit re-scales on DPI changes.
+- Measured on this machine (primary 2880x1620 @200%, secondary 1920x1080 @100%):
+  `WM_GETMINMAXINFO.ptMinTrackSize` was 946x791 at 192 DPI and 476x399 at 96 DPI (outer frame),
+  matching 460x360 logical inner size instead of a fixed 1560x1240.
+- Layout: default 720x600 logical, minimum 460x360; removed fixed 760 px content width; fields use
+  available width; header/buttons/status wrap; whole page scrolls. Captured 484x361 inner-size
+  screenshot on the 100% monitor with all fields and password toggle visible.
+- Tray: right-click event is distinguished from left-click; a native Win32 popup menu was observed
+  opening (window class `#32768`) with "显示主窗口" and "退出并断开连接".
