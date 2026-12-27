@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.3.5
+
+- Add multiple connection profiles shown as tabs: create, rename, switch and delete profiles, with the active profile remembered across restarts.
+- Each profile stores its own gateway, port, username, certificate fingerprint, auto-reconnect setting and password (Windows Credential Manager entries are per-profile; the migrated first profile keeps the existing credential).
+- Permanently migrate legacy single-profile `settings.json` into the multi-profile format without losing existing values.
+- Use the same blue check-mark artwork for the EXE resource, window icon and tray icon.
+
 ## v0.3.4
 
 - Embed a Windows icon resource into `sslvpn-lite.exe` so Explorer, the taskbar and shortcuts show the blue check-mark icon instead of a generic executable icon.

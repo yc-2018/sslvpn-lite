@@ -8,14 +8,21 @@ use windows_sys::Win32::Security::Credentials::{
     CredReadW,
 };
 
-const TARGET: &str = "SSLVPNLite/password";
+fn target(profile_id: &str) -> String {
+    if profile_id == "default" {
+        // Keep the existing Windows credential for the migrated first profile.
+        "SSLVPNLite/password".to_string()
+    } else {
+        format!("SSLVPNLite/password/{profile_id}")
+    }
+}
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-pub fn save(username: &str, password: &str) -> Result<(), String> {
-    let mut target = wide(TARGET);
+pub fn save(profile_id: &str, username: &str, password: &str) -> Result<(), String> {
+    let mut target = wide(&target(profile_id));
     let mut user = wide(username);
     // Credential Manager generic blobs are opaque. We store UTF-16LE bytes, no trailing NUL.
     let mut blob: Vec<u8> = password
@@ -40,8 +47,8 @@ pub fn save(username: &str, password: &str) -> Result<(), String> {
     }
 }
 
-pub fn read() -> Result<String, String> {
-    let target = wide(TARGET);
+pub fn read(profile_id: &str) -> Result<String, String> {
+    let target = wide(&target(profile_id));
     let mut pointer: *mut CREDENTIALW = ptr::null_mut();
     let ok = unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut pointer) };
     if ok == 0 {
@@ -72,8 +79,8 @@ pub fn read() -> Result<String, String> {
     result
 }
 
-pub fn delete() -> Result<(), String> {
-    let target = wide(TARGET);
+pub fn delete(profile_id: &str) -> Result<(), String> {
+    let target = wide(&target(profile_id));
     let ok = unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) };
     if ok != 0 {
         return Ok(());

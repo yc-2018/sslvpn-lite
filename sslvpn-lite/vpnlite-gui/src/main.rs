@@ -9,7 +9,7 @@ mod worker;
 use std::env;
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{self, Color32, RichText};
 use winit::dpi::LogicalSize;
@@ -80,6 +80,9 @@ struct App {
     remember_password: bool,
     auto_reconnect: bool,
     auto_start: bool,
+    profile_name: String,
+    profiles: Vec<settings::Profile>,
+    active_profile: usize,
 
     phase: Phase,
     detail: String,
@@ -123,9 +126,12 @@ impl App {
                 MIN_WINDOW_SIZE[1],
             )));
         }
-        let saved = settings::load();
-        let password = if saved.remember_password {
-            credstore::read().unwrap_or_default()
+        let mut state = settings::load();
+        state.normalize();
+        let active_profile = state.active.min(state.profiles.len().saturating_sub(1));
+        let active = &state.profiles[active_profile];
+        let password = if active.remember_password {
+            credstore::read(&active.id).unwrap_or_default()
         } else {
             String::new()
         };
@@ -141,15 +147,18 @@ impl App {
             })
             .ok();
         let mut app = Self {
-            host: saved.host,
-            port: saved.port.to_string(),
-            username: saved.username,
+            profile_name: active.name.clone(),
+            host: active.host.clone(),
+            port: active.port.to_string(),
+            username: active.username.clone(),
             password,
-            pin: saved.pin,
+            pin: active.pin.clone(),
             show_password: false,
-            remember_password: saved.remember_password,
-            auto_reconnect: saved.auto_reconnect,
+            remember_password: active.remember_password,
+            auto_reconnect: active.auto_reconnect,
             auto_start: autostart::is_enabled(),
+            profiles: state.profiles,
+            active_profile,
             phase: Phase::Idle,
             detail: String::new(),
             notice: None,
@@ -229,25 +238,164 @@ impl App {
         }
     }
 
-    fn save_all(&self) -> Result<(), String> {
-        let port = self.parsed_port()?;
-        self.has_valid_pin()?;
-        let snapshot = settings::SavedSettings {
-            host: self.host.trim().to_string(),
-            port,
-            username: self.username.trim().to_string(),
-            pin: self.pin.trim().to_string(),
-            auto_reconnect: self.auto_reconnect,
-            remember_password: self.remember_password,
-        };
-        settings::save(&snapshot)?;
-        if self.remember_password {
-            if self.password.is_empty() {
-                return Err("要保存密码，请先输入密码".into());
+    fn sync_active_profile(&mut self) {
+        let port = self.port.trim().parse::<u16>().ok();
+        if let Some(profile) = self.profiles.get_mut(self.active_profile) {
+            profile.name = self.profile_name.trim().to_string();
+            profile.host = self.host.trim().to_string();
+            if let Some(port) = port {
+                profile.port = port;
             }
-            credstore::save(&snapshot.username, &self.password)?;
+            profile.username = self.username.trim().to_string();
+            profile.pin = self.pin.trim().to_string();
+            profile.auto_reconnect = self.auto_reconnect;
+            profile.remember_password = self.remember_password;
+            profile.password = self.password.clone();
+        }
+    }
+
+    fn saved_state(&self) -> settings::SavedState {
+        settings::SavedState {
+            version: 1,
+            active: self.active_profile,
+            profiles: self.profiles.clone(),
+        }
+    }
+
+    fn load_active_profile(&mut self) {
+        let Some(profile) = self.profiles.get(self.active_profile).cloned() else {
+            return;
+        };
+        let stored = if profile.remember_password {
+            credstore::read(&profile.id).unwrap_or_default()
         } else {
-            credstore::delete()?;
+            String::new()
+        };
+        self.profile_name = profile.name;
+        self.host = profile.host;
+        self.port = profile.port.to_string();
+        self.username = profile.username;
+        self.pin = profile.pin;
+        self.auto_reconnect = profile.auto_reconnect;
+        self.remember_password = profile.remember_password;
+        self.password = if !stored.is_empty() {
+            stored
+        } else {
+            profile.password
+        };
+        self.show_password = false;
+        self.auto_pin_retry_pending = false;
+        self.auto_pin_retry_used = false;
+    }
+
+    fn save_profiles_only(&mut self) -> Result<(), String> {
+        self.sync_active_profile();
+        settings::save(&self.saved_state())
+    }
+
+    fn switch_to_profile(&mut self, index: usize) {
+        if self.worker.is_some() || index == self.active_profile || index >= self.profiles.len() {
+            return;
+        }
+        self.sync_active_profile();
+        self.active_profile = index;
+        self.load_active_profile();
+        self.phase = Phase::Idle;
+        self.detail.clear();
+        self.notice = None;
+        if let Err(error) = self.save_profiles_only() {
+            self.set_notice(format!("切换配置后保存失败：{error}"), false);
+        }
+    }
+
+    fn next_profile_id(&self) -> String {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let base = format!("p{nanos:x}");
+        let mut id = base.clone();
+        let mut suffix = 2;
+        while self.profiles.iter().any(|profile| profile.id == id) {
+            id = format!("{base}-{suffix}");
+            suffix += 1;
+        }
+        id
+    }
+
+    fn add_profile(&mut self) {
+        if self.worker.is_some() {
+            return;
+        }
+        self.sync_active_profile();
+        let mut number = self.profiles.len() + 1;
+        let mut name = format!("配置 {number}");
+        while self.profiles.iter().any(|profile| profile.name == name) {
+            number += 1;
+            name = format!("配置 {number}");
+        }
+        let profile = settings::Profile {
+            id: self.next_profile_id(),
+            name,
+            port: 443,
+            auto_reconnect: true,
+            remember_password: true,
+            ..Default::default()
+        };
+        self.profiles.push(profile);
+        self.active_profile = self.profiles.len() - 1;
+        self.load_active_profile();
+        self.phase = Phase::Idle;
+        self.detail.clear();
+        self.set_notice(
+            "已新建配置。填写网关、账号和密码后点“连接”或“保存账号和密码”。",
+            true,
+        );
+        if let Err(error) = self.save_profiles_only() {
+            self.set_notice(format!("新建配置后保存失败：{error}"), false);
+        }
+    }
+
+    fn delete_active_profile(&mut self) {
+        if self.worker.is_some() {
+            return;
+        }
+        if self.profiles.len() <= 1 {
+            self.set_notice("至少保留一个配置。", false);
+            return;
+        }
+        self.sync_active_profile();
+        let removed = self.profiles.remove(self.active_profile);
+        let _ = credstore::delete(&removed.id);
+        if self.active_profile >= self.profiles.len() {
+            self.active_profile = self.profiles.len() - 1;
+        }
+        self.load_active_profile();
+        self.phase = Phase::Idle;
+        self.detail.clear();
+        self.notice = None;
+        if let Err(error) = self.save_profiles_only() {
+            self.set_notice(format!("删除配置后保存失败：{error}"), false);
+        }
+    }
+
+    fn save_all(&mut self) -> Result<(), String> {
+        self.sync_active_profile();
+        let _ = self.parsed_port()?;
+        self.has_valid_pin()?;
+        if self.remember_password && self.password.is_empty() {
+            return Err("要保存密码，请先输入密码".into());
+        }
+        let state = self.saved_state();
+        settings::save(&state)?;
+        for profile in &self.profiles {
+            if profile.remember_password {
+                if !profile.password.is_empty() {
+                    credstore::save(&profile.id, &profile.username, &profile.password)?;
+                }
+            } else {
+                credstore::delete(&profile.id)?;
+            }
         }
         Ok(())
     }
@@ -257,7 +405,7 @@ impl App {
         match self.save_all() {
             Ok(()) => {
                 if self.remember_password {
-                    self.set_notice("已保存：账号写入设置文件，密码写入 Windows 凭据管理器。", true);
+                    self.set_notice("已保存所有配置：账号写入设置文件，密码写入 Windows 凭据管理器。", true);
                 } else {
                     self.set_notice("已保存设置（未保存密码）。", true);
                 }
@@ -476,6 +624,9 @@ impl App {
         let mut update_clicked = false;
         let mut feedback_clicked = false;
         let mut release_clicked = false;
+        let mut switch_profile = None;
+        let mut add_profile_clicked = false;
+        let mut delete_profile_clicked = false;
         let old_auto_start = self.auto_start;
 
         egui::CentralPanel::default().show(ui, |ui| {
@@ -517,7 +668,58 @@ impl App {
                     ui.add_space(10.0);
 
                     let editable = self.worker.is_none();
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("配置").strong());
+                        ui.add_enabled_ui(editable, |ui| {
+                            for (index, profile) in self.profiles.iter().enumerate() {
+                                let name = if index == self.active_profile {
+                                    self.profile_name.trim()
+                                } else {
+                                    profile.name.trim()
+                                };
+                                let label = if name.is_empty() {
+                                    if profile.host.trim().is_empty() {
+                                        format!("配置 {}", index + 1)
+                                    } else {
+                                        profile.host.clone()
+                                    }
+                                } else {
+                                    name.to_string()
+                                };
+                                if ui
+                                    .selectable_label(index == self.active_profile, label)
+                                    .clicked()
+                                {
+                                    switch_profile = Some(index);
+                                }
+                            }
+                            if ui.button("+ 新建配置").clicked() {
+                                add_profile_clicked = true;
+                            }
+                            if ui.button("删除当前").clicked() {
+                                delete_profile_clicked = true;
+                            }
+                        });
+                    });
+                    if let Some(index) = switch_profile {
+                        self.switch_to_profile(index);
+                    }
+                    if add_profile_clicked {
+                        self.add_profile();
+                    }
+                    if delete_profile_clicked {
+                        self.delete_active_profile();
+                    }
+                    ui.add_space(6.0);
+
                     ui.add_enabled_ui(editable, |ui| {
+                        form_row(ui, "配置名称", |ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.profile_name)
+                                    .desired_width(f32::INFINITY)
+                                    .hint_text("例如：公司 VPN"),
+                            );
+                        });
                         form_row(ui, "网关地址", |ui| {
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.host)
@@ -785,25 +987,12 @@ fn format_bytes(n: u64) -> String {
 
 fn make_tray_icon() -> Result<tray::Icon, String> {
     const SIDE: u32 = 32;
-    let mut rgba = vec![0u8; (SIDE * SIDE * 4) as usize];
-    for y in 0..SIDE {
-        for x in 0..SIDE {
-            let dx = x as f32 - 15.5;
-            let dy = y as f32 - 15.5;
-            let radius = (dx * dx + dy * dy).sqrt();
-            let index = ((y * SIDE + x) * 4) as usize;
-            if radius <= 15.0 {
-                // Blue disc with a white check mark (the tray has no custom .ico resource).
-                let check = (8..=14).contains(&x) && (x as i32 - y as i32 - 2).abs() <= 2
-                    || (14..=25).contains(&x) && (y as i32 + x as i32 - 38).abs() <= 2;
-                if check {
-                    rgba[index..index + 4].copy_from_slice(&[255, 255, 255, 255]);
-                } else {
-                    rgba[index..index + 4].copy_from_slice(&[36, 99, 170, 255]);
-                }
-            }
-        }
-    }
+    let source = image::load_from_memory(include_bytes!("../assets/sslvpn-lite-256.png"))
+        .map_err(|e| e.to_string())?;
+    let rgba = source
+        .resize_exact(SIDE, SIDE, image::imageops::FilterType::Lanczos3)
+        .to_rgba8()
+        .into_raw();
     tray::Icon::from_rgba(rgba, SIDE, SIDE).map_err(|e| e.to_string())
 }
 
@@ -1061,18 +1250,24 @@ fn show_tray_context_menu() -> Option<TrayMenuChoice> {
 }
 
 fn credential_test(save: bool) -> i32 {
-    let saved = settings::load();
+    let state = settings::load();
+    let Some(profile) = state
+        .profiles
+        .get(state.active.min(state.profiles.len().saturating_sub(1)))
+    else {
+        return 2;
+    };
     if save {
         let Ok(password) = env::var("SSLVPN_LITE_PASSWORD") else { return 2 };
-        if settings::save(&saved).is_err() {
+        if settings::save(&state).is_err() {
             return 4;
         }
-        match credstore::save(&saved.username, &password) {
+        match credstore::save(&profile.id, &profile.username, &password) {
             Ok(()) => 0,
             Err(error) => { eprintln!("{error}"); 3 }
         }
     } else {
-        match credstore::read() {
+        match credstore::read(&profile.id) {
             Ok(password) if !password.is_empty() => 0,
             _ => 1,
         }
