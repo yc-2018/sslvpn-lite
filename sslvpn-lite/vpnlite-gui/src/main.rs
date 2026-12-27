@@ -1115,9 +1115,12 @@ fn main() {
         }
     }
     let autostart = args.iter().any(|a| a == "--autostart");
+    let mut viewport = egui::ViewportBuilder::default().with_inner_size(DEFAULT_WINDOW_SIZE);
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/sslvpn-lite-256.png")) {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size(DEFAULT_WINDOW_SIZE),
+        viewport,
         persist_window: false,
         ..Default::default()
     };

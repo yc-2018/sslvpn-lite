@@ -204,3 +204,13 @@ New crate `vpnlite-gui 0.2.0` (eframe 0.38.1, glow renderer) builds to
   original window became visible again. The non-elevated pre-check exits immediately when the
   existing window is normal; hidden/minimized windows go through elevation so Windows allows the
   existing elevated process to restore its window.
+
+## v0.3.4 executable icon validation
+
+- Added `vpnlite-gui/assets/sslvpn-lite.ico` (16/20/24/32/40/48/64/128/256 px) and
+  `sslvpn-lite-256.png` (window icon).
+- The build script embeds the icon as a Windows resource. GNU `windres` is run from a spaceless
+  temporary directory because winresource's unquoted `-I` breaks on the workspace path; MSVC uses
+  winresource.
+- `Icon.ExtractAssociatedIcon` on the local release build returned the blue disc/white check icon
+  at 32x32, confirming the EXE carries the icon resource rather than only the tray/window icon.

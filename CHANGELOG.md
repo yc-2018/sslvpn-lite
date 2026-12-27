@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.3.4
+
+- Embed a Windows icon resource into `sslvpn-lite.exe` so Explorer, the taskbar and shortcuts show the blue check-mark icon instead of a generic executable icon.
+- Set the same icon for the GUI window.
+
 ## v0.3.3
 
 - Enable the real Windows system clipboard: selected text in gateway/port/account fields can now be copied with Ctrl+C and pasted into other apps.
