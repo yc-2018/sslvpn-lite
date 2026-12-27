@@ -1,0 +1,124 @@
+# Validation record (2026-12-27, Asia/Shanghai)
+
+All gateway/account/credential/tunnel-IP values are redacted or replaced with synthetic placeholders in this public copy. The README screenshots use demo data only. The password was supplied only through the
+`SSLVPN_LITE_PASSWORD` process environment (or a one-shot local named pipe into an elevated
+child's environment) for these runs; it was not written to a file, argv or log.
+
+## Environment
+
+- FortiClient reference installed: 7.4.3.6002 (FortiSSLVPNdaemon.exe, sslvpnlib.dll, FortiVPN.exe).
+- Session started as a standard user token (`IsAdmin=False`); UAC policy allowed a child process to
+  be elevated for the full-tunnel test. Before elevation, normal-mode Helper correctly refused the
+  standard user (`Refused user … in Windows session 1`) and no network change happened.
+- Rust: rustc 1.101.0; target x86_64-pc-windows-gnu; w64devkit GCC 16.2.0.
+- Gateway TCP reachability: `TCP_OK <gateway>:<port>` in ~221 ms.
+
+## Build
+
+- `cargo build --release --workspace` finished successfully for `sslvpn-lite 0.1.0` and patched
+  `vpnconnect-helper 1.1.0`.
+- `sslvpn-lite.exe --help` runs and prints the four-input usage.
+
+## Protocol probe (no admin, no Wintun, no network changes)
+
+1. `sslvpn-lite.exe --host <gateway> --port <port> --user <user> --probe --check --timeout 40`
+   - exit 1, TLS certificate untrusted (UnknownIssuer).
+   - Observed: `untrusted gateway certificate (invalid peer certificate: UnknownIssuer), sha256 digest <redacted-demo-fingerprint>`.
+   - The client printed `--pin` instructions and sent no credentials past the failed TLS check.
+2. Same command plus
+   `--pin <redacted-demo-fingerprint>`
+   - exit 0:
+     - `routes from the gateway: …` (57 split routes)
+     - `[+] 登录与 PPP/IPCP 协商通过（--probe：未创建虚拟网卡）。`
+     - `SSLVPN_LITE_PROBE_OK: login and PPP negotiation succeeded (ip 10.0.0.2, mtu 1354); TUN setup skipped`
+     - `logged out`
+   - TLS login -> SVPNCOOKIE -> portal XML -> /remote/sslvpn-tunnel -> LCP -> IPCP -> IPv4 path
+     negotiation all succeeded. `--probe` then skipped Wintun/routes/DNS and logged out.
+
+## Full tunnel (elevated)
+
+`sslvpn-lite.exe --host <gateway> --port <port> --user <user> --check --timeout 90 --pin <fingerprint>`
+run in an elevated child (password transferred only through an in-memory pipe):
+
+- exit code **0**, stdout ended:
+  - `[+] 连接成功：隧道 IP 10.0.0.2，按网关下发的分流路由`
+  - `[*] 已断开。`
+- While connected (observed): Windows adapter **VPN Connect**, status **Up**, ifIndex 66; Wintun
+  adapter created; 57 split routes (e.g. 10.20.0.0/24 …), gateway /32 preserved; bandwidth
+  heartbeat showed tx bytes increasing (0 → 80 → 706 → 1160 → 1376 → 1706); state `full_tunnel:false`.
+  Gateway XML did not supply DNS servers in this case (`dns_servers:[]`), so no DNS was installed.
+- After the automatic `--check` disconnect: **no VPN adapter**, **0 VPN routes**, no index-66 DNS,
+  no `sslvpn-lite`/`vpnconnect-helper` processes.
+- Log showed `logout timed out` after the tunnel was closed (optional post-disconnect logout did not
+  answer within 2 s); local teardown was complete and the connection reported success.
+- A first elevated attempt before the pipe timing fix stalled at state delivery; the fix below was
+  applied, then the elevated run above completed successfully.
+- Code path: unmodified vpnconnect v1.1.0 Windows helper for Wintun/IP Helper route/NRPT DNS plus
+  the three local edits in `UPSTREAM_CHANGES.md` (probe branches and the pipe timing wait).
+
+## Root-cause notes from the real run
+
+- `ImpersonateNamedPipeClient` can return Windows error 1368 (`ERROR_CANT_ACCESS_FILE`) if it is
+  called before the first request bytes are in the pipe. The helper now waits 30 ms before its
+  peer check and the launcher also waits 30 ms after opening the pipe. After that, repeated
+  connects/disconnects and the full elevated run completed without the error.
+- `wintun.dll` is loaded only from the helper executable directory (vpnconnect's loader), as shown
+  by the successful full run after the DLL was placed next to `vpnconnect-helper.exe`.
+- After a timeout we killed only the parent; this left child processes temporarily. We then sent
+  `--disconnect` through the helper pipe, confirmed adapter/routes/DNS were gone, and only then
+  stopped the residual processes. Final state was rechecked clean. The shipped CLI kills its
+  child normally on a successful or failed run.
+
+## GUI update validation (2026-12-27 evening)
+
+New crate `vpnlite-gui 0.2.0` (eframe 0.38.1, glow renderer) builds to
+`dist/sslvpn-lite-gui.exe` (about 5.9 MB). It uses the same Wintun helper and the same TLS pin.
+
+- **Chinese rendering / layout**: egui-internal screenshot `screenshots/gui-egui.png` is
+  1680x1400 (200% DPI). All Chinese labels render correctly (no cmd code page): 网关地址, 端口,
+  账号, 密码, 保存账号和密码, 断线后自动重连, 开机自动启动, 运行日志. Fields were prefilled from the
+  saved profile; password showed as dots. No console-window code page is involved.
+- **Saved account/password**: setting via `SSLVPN_LITE_PASSWORD` then running
+  `sslvpn-lite-gui.exe --credential-save` returned 0; `--credential-check` returned 0.
+  Windows Credential Manager lists `LegacyGeneric:target=SSLVPNLite/password`; the password is
+  not present in `%APPDATA%\SSLVPNLite\settings.json` (only host/port/username/pin/flags).
+- **Auto-connect screenshot**: launching GUI with `--autostart` automatically connected using the
+  credential-manager password. `screenshots/gui-connected.png` shows green 已连接, tunnel IP
+  10.0.0.2, split-route mode, evolving byte counters, and log “连接成功。”.
+  After an elevated `sslvpn-lite --disconnect` (exit 0): GUI remained open, Helper exited, VPN
+  adapter gone, VPN route count 0, no DNS idx66, internet HTTP 200 — clean.
+- **Auto reconnect**: the checkbox is on by default and worker sends `auto_reconnect:true`
+  to the helper. Upstream fake-gateway tests run locally and passed:
+  `dropped_tunnel_reopens_with_the_same_cookie_and_keeps_the_expiry`,
+  `gateway_terminating_ppp_is_a_dropped_tunnel`,
+  `drop_after_three_silent_logins_in_the_same_window_ends_tunnel_dropped`.
+- **Autostart**: `sslvpn-lite-gui.exe --set-autostart-on` (elevated) exit 0 → Scheduled Task
+  `SSLVPNLiteAutostart` exists, State=Ready, Principal.RunLevel=Highest, UserId=<user>, action
+  `"D:\AllCode\ai code\SSL-VPN\sslvpn-lite\dist\sslvpn-lite-gui.exe" --autostart`.
+  `--set-autostart-off` exit 0 → task removed. Final state: no task left installed.
+- **Screenshot method note**: GDI CopyFromScreen returned black for the OpenGL/egui window. The
+  images used here are produced by egui's own `Context::request_screenshot` inside the app
+  (`SSLVPN_LITE_SCREENSHOT` test hook), so they are the actual rendered pixels.
+
+## Tray / hidden-helper follow-up (2026-12-27 22:xx)
+
+- **No black console**: `worker.rs` now starts `vpnconnect-helper.exe` with `CREATE_NO_WINDOW`
+  (0x0800_0000). After the tray-enabled GUI was launched with `--autostart`, both
+  `sslvpn-lite-gui.exe` (PID 11916/3916) and `vpnconnect-helper.exe` were alive, but
+  `vpnconnect-helper.exe` had `MainWindowHandle=0` and no visible window — the previous black
+  console box is gone.
+- **Close = hide to tray, not exit**: after an elevated `PostMessage(hwnd, WM_CLOSE, 0, 0)`
+  (medium PowerShell got `POSTED=False` due UIPI; elevated got `POSTED=True`), the main window
+  changed `BEFORE_VISIBLE=True → AFTER_VISIBLE=False`, while `sslvpn-lite-gui.exe` stayed alive,
+  `vpnconnect-helper.exe` stayed alive, `VPN Connect` adapter stayed `Up` and 69 VPN routes stayed.
+  After elevated `sslvpn-lite --disconnect` exit 0: adapter gone, VPN route count 0; GUI process
+  remained alive (hidden). This is the requested “close window, do not disconnect” behavior.
+- **Tray icon is registered and clickable**: enum found the tray crate hidden window
+  `tray_icon_app` (HWND 459358) for the GUI process. Elevated `PostMessage(tray_hwnd, 6002,
+  0, WM_LBUTTONUP=0x0202)` produced `POSTED=True`, and the main window went
+  `BEFORE_VISIBLE=False → AFTER_VISIBLE=True` — clicking the tray icon restores the window.
+- The GUI has “隐藏到托盘” and “退出” buttons. `退出` sets quitting and sends Close → eframe
+  exits → App::drop sends Stop and joins the worker (which disconnects); X only hides.
+- `logic()` (called by eframe even when hidden) polls worker/tray events and refreshes the tray
+  tooltip; `ui()` draws. eframe 0.38 split `App::logic` from `App::ui`.
+- New dependency: tray 0.1.2 (MIT). Rebuilt GUI size 5,967,360 bytes.

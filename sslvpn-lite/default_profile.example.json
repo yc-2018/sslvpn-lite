@@ -1,0 +1,8 @@
+{
+  "host": "vpn.example.com",
+  "port": 443,
+  "username": "alice",
+  "pin": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "auto_reconnect": true,
+  "remember_password": true
+}

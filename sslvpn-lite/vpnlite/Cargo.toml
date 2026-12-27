@@ -1,0 +1,10 @@
+[package]
+name = "sslvpn-lite"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Minimal Windows FortiGate SSL-VPN client: gateway, port, username, password."
+
+[dependencies]
+serde_json = "1"
+rpassword = "7"

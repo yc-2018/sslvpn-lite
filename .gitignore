@@ -1,0 +1,20 @@
+# Local tools and reverse-engineering material are not part of the public repo.
+/reference/
+/tools/
+/sslvpn-lite-acl-recovery/
+*.bak
+*.log
+
+# Build output
+/sslvpn-lite/target/
+/sslvpn-lite/vpnlite-gui/target/
+/sslvpn-lite/vpnlite/target/
+
+# Local-only connection details and built binaries (release zip is produced by Actions).
+/sslvpn-lite/dist/
+/sslvpn-lite/screenshots/*.tmp
+
+# Local machine settings / scratch notes
+*.private.*
+.env
+.env.*
