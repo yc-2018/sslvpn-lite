@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 const PIPE_PATH: &str = r"\\.\pipe\vpnconnect-helper";
+const EMBEDDED_HELPER: &[u8] = include_bytes!(env!("SSLVPN_LITE_EMBED_HELPER"));
+const EMBEDDED_WINTUN: &[u8] = include_bytes!(env!("SSLVPN_LITE_EMBED_WINTUN"));
 /// Do not create a console window for the console-subsystem Helper. Without
 /// this flag a GUI-parented helper gets a black console; closing it kills the tunnel.
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -77,11 +79,28 @@ impl Drop for ChildGuard {
     }
 }
 
-fn helper_path() -> Option<std::path::PathBuf> {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|p| p.to_path_buf()))
-        .map(|p| p.join("vpnconnect-helper.exe"))
+fn ensure_embedded(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    if std::fs::read(path).map(|old| old == bytes).unwrap_or(false) {
+        return Ok(());
+    }
+    let tmp = path.with_extension("part");
+    std::fs::write(&tmp, bytes).map_err(|e| format!("释放内嵌文件 {} 失败: {e}", path.display()))?;
+    let _ = std::fs::remove_file(path);
+    std::fs::rename(&tmp, path).map_err(|e| format!("安装内嵌文件 {} 失败: {e}", path.display()))
+}
+
+/// A release is a single sslvpn-lite.exe: helper + wintun are inside the binary.
+/// Materialize them once per version in a per-user folder, then run the helper from there.
+fn helper_path() -> Result<std::path::PathBuf, String> {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let dir = base.join("SSLVPNLite").join("bin").join(env!("CARGO_PKG_VERSION"));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建内置引擎目录失败 {}: {e}", dir.display()))?;
+    let helper = dir.join("vpnconnect-helper.exe");
+    ensure_embedded(&helper, EMBEDDED_HELPER)?;
+    ensure_embedded(&dir.join("wintun.dll"), EMBEDDED_WINTUN)?;
+    Ok(helper)
 }
 
 fn wait_for_pipe(timeout: Duration, child: &mut Child) -> Result<File, String> {
@@ -116,9 +135,12 @@ fn text(value: &Value, key: &str) -> Option<String> {
 }
 
 fn run_worker(config: ConnectConfig, events: Sender<UiEvent>, commands: mpsc::Receiver<WorkerCommand>) {
-    let Some(helper) = helper_path() else {
-        let _ = events.send(UiEvent::Fatal("找不到自身程序目录".into()));
-        return;
+    let helper = match helper_path() {
+        Ok(helper) => helper,
+        Err(error) => {
+            let _ = events.send(UiEvent::Fatal(error));
+            return;
+        }
     };
     if !helper.is_file() {
         let _ = events.send(UiEvent::Fatal(format!(

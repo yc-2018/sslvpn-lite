@@ -146,3 +146,20 @@ New crate `vpnlite-gui 0.2.0` (eframe 0.38.1, glow renderer) builds to
   Downloaded zip SHA-256 `743a724c3ad1ade04a3c832432eb48a542b9abf5edc1daf7e6a1e5b9a7f63ba7`
   matches the published file; zip contains sslvpn-lite-gui.exe, sslvpn-lite.exe,
   vpnconnect-helper.exe, wintun.dll, wintun-LICENSE.txt, README, license and demo profile.
+
+## v0.3.1 single-EXE validation
+
+- GUI version bumped to 0.3.1. `vpnlite-gui/build.rs` reads
+  `SSLVPN_LITE_HELPER_BIN` / `SSLVPN_LITE_WINTUN_DLL` and `include_bytes!` embeds both into
+  `sslvpn-lite-gui.exe`; runtime extracts them once to
+  `%LOCALAPPDATA%\SSLVPNLite\bin\0.3.1\` (helper then loads wintun from its own directory).
+- Test: copied only `target/release/sslvpn-lite-gui.exe` to an empty temp folder as
+  `sslvpn-lite.exe` (10,131,968 bytes; folder contained no other file). Elevated `--autostart`:
+  local embedded dir did not exist before → after it contained vpnconnect-helper.exe
+  (3,702,784) + wintun.dll (427,552), GUI + helper ran, `VPN Connect` Up, 69 routes; disconnect
+  exit 0 → adapter 0, routes 0; process killed. No sibling files were used.
+- README screenshots regenerated with v0.3.1 (demo values only: vpn.example.com/443/alice/
+  10.0.0.5/fake pin/10.20.* routes).
+- GitHub workflow changed to attach EXE directly: release assets `sslvpn-lite.exe` (single GUI),
+  `sslvpn-lite-cli.exe` (optional CLI), wintun-LICENSE.txt, README, THIRD_PARTY_NOTICES, SHA256SUMS.
+  No ZIP is produced for v0.3.1.

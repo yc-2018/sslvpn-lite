@@ -35,54 +35,59 @@ jobs:
           $actual = "${{ github.ref_name }}"
           if ($expected -ne $actual) { throw "Tag $actual does not match GUI Cargo.toml version $expected" }
 
-      - name: Build Windows release
+      - name: Build vpnconnect-helper
         working-directory: sslvpn-lite
-        run: cargo build --release --workspace
+        run: cargo build --release -p vpnconnect-helper --bin vpnconnect-helper
 
-      - name: Assemble release zip
+      - name: Fetch and verify Wintun 0.14.1
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $tag = "${{ github.ref_name }}"
-          if (-not $tag) { $tag = 'snapshot' }
-          $stage = "release/sslvpn-lite-$tag-windows-x64"
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item sslvpn-lite/target/release/sslvpn-lite-gui.exe $stage/
-          Copy-Item sslvpn-lite/target/release/sslvpn-lite.exe $stage/
-          Copy-Item sslvpn-lite/target/release/vpnconnect-helper.exe $stage/
-          Copy-Item sslvpn-lite/README.md $stage/README.md
-          Copy-Item sslvpn-lite/default_profile.example.json $stage/default_profile.example.json
-          Copy-Item sslvpn-lite/LICENSE $stage/LICENSE
-          Copy-Item sslvpn-lite/THIRD_PARTY_NOTICES.md $stage/THIRD_PARTY_NOTICES.md
-
+          New-Item -ItemType Directory -Force -Path sslvpn-lite/dist | Out-Null
           $zipPath = Join-Path $env:RUNNER_TEMP 'wintun-0.14.1.zip'
           Invoke-WebRequest -Uri 'https://www.wintun.net/builds/wintun-0.14.1.zip' -OutFile $zipPath
           $hash = (Get-FileHash -Algorithm SHA256 $zipPath).Hash.ToLower()
           if ($hash -ne '07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51') { throw "Wintun zip SHA-256 mismatch: $hash" }
           $wintunDir = Join-Path $env:RUNNER_TEMP 'wintun-0.14.1'
           Expand-Archive -Path $zipPath -DestinationPath $wintunDir -Force
-          Copy-Item (Join-Path $wintunDir 'wintun/bin/amd64/wintun.dll') $stage/wintun.dll
-          Copy-Item (Join-Path $wintunDir 'wintun/LICENSE.txt') $stage/wintun-LICENSE.txt
+          Copy-Item (Join-Path $wintunDir 'wintun/bin/amd64/wintun.dll') sslvpn-lite/dist/wintun.dll
+          Copy-Item (Join-Path $wintunDir 'wintun/LICENSE.txt') sslvpn-lite/licenses/wintun-LICENSE.txt
 
-          $outZip = "release/sslvpn-lite-$tag-windows-x64.zip"
-          Compress-Archive -Path "$stage/*" -DestinationPath $outZip -Force
-          $zipHash = (Get-FileHash -Algorithm SHA256 $outZip).Hash.ToLower()
-          "$zipHash  $(Split-Path $outZip -Leaf)" | Set-Content release/SHA256SUMS.txt -Encoding ascii
-          Write-Host "Built $outZip ($zipHash)"
+      - name: Build single-file GUI
+        working-directory: sslvpn-lite
+        env:
+          SSLVPN_LITE_HELPER_BIN: ${{ github.workspace }}\sslvpn-lite\target\release\vpnconnect-helper.exe
+          SSLVPN_LITE_WINTUN_DLL: ${{ github.workspace }}\sslvpn-lite\dist\wintun.dll
+        run: |
+          cargo build --release -p sslvpn-lite-gui
+          cargo build --release -p sslvpn-lite
+
+      - name: Collect direct EXE download assets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          # Public download name is simply sslvpn-lite.exe; it is the GUI with helper + Wintun embedded.
+          Copy-Item sslvpn-lite/target/release/sslvpn-lite-gui.exe release/sslvpn-lite.exe
+          Copy-Item sslvpn-lite/target/release/sslvpn-lite.exe release/sslvpn-lite-cli.exe
+          Copy-Item sslvpn-lite/licenses/wintun-LICENSE.txt release/wintun-LICENSE.txt
+          Copy-Item sslvpn-lite/README.md release/README.md
+          Copy-Item sslvpn-lite/THIRD_PARTY_NOTICES.md release/THIRD_PARTY_NOTICES.md
+          $lines = foreach ($name in @('sslvpn-lite.exe','sslvpn-lite-cli.exe')) {
+            $h = (Get-FileHash -Algorithm SHA256 (Join-Path release $name)).Hash.ToLower()
+            "$h  $name"
+          }
+          $lines | Set-Content release/SHA256SUMS.txt -Encoding ascii
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: sslvpn-lite-${{ github.ref_name }}-windows-x64
-          path: |
-            release/sslvpn-lite-${{ github.ref_name }}-windows-x64.zip
-            release/SHA256SUMS.txt
+          path: release/*
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            release/sslvpn-lite-${{ github.ref_name }}-windows-x64.zip
-            release/SHA256SUMS.txt
+          files: release/*
           generate_release_notes: true

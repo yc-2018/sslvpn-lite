@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.3.1
+
+- Release is now a single portable `sslvpn-lite.exe`: vpnconnect-helper and wintun.dll are embedded and extracted on first run.
+- GitHub Release attaches EXE files directly (no ZIP): `sslvpn-lite.exe`, optional `sslvpn-lite-cli.exe`, and SHA256SUMS.
+
 ## v0.3.0
 
 - GUI: show version at top right; add "检测更新" (reads GitHub Releases latest API) and "问题反馈" (opens GitHub Issues).

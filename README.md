@@ -19,13 +19,12 @@
 
 ## 下载
 
-到 [GitHub Releases](https://github.com/yc-2018/sslvpn-lite/releases) 下载
-`sslvpn-lite-v*-windows-x64.zip`。压缩包含 `sslvpn-lite-gui.exe`、`sslvpn-lite.exe`、
-`vpnconnect-helper.exe`、`wintun.dll`、许可和说明。
+到 [GitHub Releases](https://github.com/yc-2018/sslvpn-lite/releases) 直接下载 **`sslvpn-lite.exe`**（单文件，已内嵌 helper 和 wintun.dll，无需解压）。
+另有可选 `sslvpn-lite-cli.exe` 和 `SHA256SUMS.txt`。
 
 ## 快速开始（GUI）
 
-1. 解压后双击 `sslvpn-lite-gui.exe`，允许管理员权限
+1. 双击下载的 `sslvpn-lite.exe`，允许管理员权限
 2. 填网关地址、端口、账号、密码，点“连接”
 3. 勾选“保存账号和密码”可下次直接连；“断线后自动重连”默认开
 4. 点右上角 X 只是隐藏到托盘，连接继续；托盘图标单击/双击恢复窗口；退出点界面里的“退出”
@@ -36,11 +35,10 @@
 ## 从源码构建
 
 ```powershell
-cd sslvpn-lite
-cargo build --release --workspace
+.\sslvpn-lite\build.ps1
 ```
 
-产物在 `sslvpn-lite/target/release/`，把 `wintun.dll`（官方 0.14.1）放到 `vpnconnect-helper.exe` 旁边。
+`build.ps1` 会先编 helper、下载并校验官方 Wintun，再把二者嵌入 `target\release\sslvpn-lite-gui.exe`。
 GitHub Actions 在推送 `v*` tag 时会用 Windows runner 自动构建并发布到 GitHub Releases（见
 [`.github/workflows/release.yml`](.github/workflows/release.yml)）。
 

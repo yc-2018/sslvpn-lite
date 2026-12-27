@@ -6,16 +6,16 @@
 
 ## 直接使用
 
-从 [GitHub Releases](https://github.com/yc-2018/sslvpn-lite/releases) 下载 `sslvpn-lite-v*-windows-x64.zip`（由 GitHub Actions 自动构建）。压缩包内含：
+从 [GitHub Releases](https://github.com/yc-2018/sslvpn-lite/releases) **直接下载 `sslvpn-lite.exe`**（单文件 GUI，已内嵌 `vpnconnect-helper.exe` 与 `wintun.dll`，无需解压，也不需要旁边放文件）。
 
-- **`sslvpn-lite-gui.exe` — 推荐的原生图形界面**：保存账号密码、断线自动重连、开机自动启动。
-- `sslvpn-lite.exe` — 命令行交互版（保留用于脚本与 `--probe` 冒烟测试）
-- `vpnconnect-helper.exe` —  MIT 许可的 VPN 引擎（上游 `walcew/vpnconnect` 1.1.0，加了一小段 `--probe` 检测钩子）
-- `wintun.dll` — 官方 Wintun 0.14.1（未修改，附 `wintun-LICENSE.txt`）
+- **`sslvpn-lite.exe` — 推荐的图形界面**：保存账号密码、断线自动重连、开机自动启动、托盘。
+- 可选 `sslvpn-lite-cli.exe` — 命令行交互版（脚本与 `--probe` 冒烟测试）。
+
+发布目录的另一个 `wintun-LICENSE.txt` 是内嵌 Wintun 0.14.1 的许可；`THIRD_PARTY_NOTICES.md` 说明 MIT 的 vpnconnect-helper 来源。
 
 ### 图形界面（推荐）
 
-解压后直接双击 `sslvpn-lite-gui.exe`；程序会请求管理员权限（完整 VPN 需要创建 Wintun 网卡/路由）。
+直接双击下载的 `sslvpn-lite.exe`；程序会请求管理员权限（完整 VPN 需要创建 Wintun 网卡/路由）。
 可选：把 `default_profile.example.json` 复制为 `default_profile.json` 填自己的网关。**截图里的 `vpn.example.com`、`alice`、`10.0.0.5`、指纹和日志全部是虚构演示数据，不是真实连接信息。**
 ![SSL VPN Lite GUI](screenshots/gui-egui.png)
 
@@ -31,22 +31,22 @@
   要彻底退出请点界面里的“退出”（会先断开并恢复网络）。
 - **没有黑色控制台窗口**：`vpnconnect-helper.exe` 是后台 VPN 引擎，由 GUI 用 `CREATE_NO_WINDOW` 隐藏启动；
   请不要单独运行或关闭它，它的生命周期由 GUI 管理。
-- **版本 / 反馈 / 更新**：右上角显示当前版本（v0.3.0）；「检测更新」后台读取 GitHub Releases latest API，有新版本时可打开发行页；「问题反馈」打开 GitHub Issues 新建页。
+- **版本 / 反馈 / 更新**：右上角显示当前版本（v0.3.1）；「检测更新」后台读取 GitHub Releases latest API，有新版本时可打开发行页；「问题反馈」打开 GitHub Issues 新建页。
 
 ### 命令行（兼容旧版）
 
-**完整隧道需要管理员权限**（创建 Wintun 虚拟网卡、修改路由/DNS）。在解压目录打开管理员终端：
+**完整隧道需要管理员权限**（创建 Wintun 虚拟网卡、修改路由/DNS）。在 `sslvpn-lite.exe` 所在目录打开管理员终端：
 
 ```powershell
 .\sslvpn-lite.exe
 ```
 
-`sslvpn-lite.exe` 依次询问网关地址 → 端口 → 账号 → 密码（输入时不回显）；连接成功显示隧道 IP；按 Enter 断开。
+`sslvpn-lite-cli.exe` 依次询问网关地址 → 端口 → 账号 → 密码（输入时不回显）；连接成功显示隧道 IP；按 Enter 断开。
 
 也可以一条命令四项：
 
 ```powershell
-.\sslvpn-lite.exe --host vpn.example.com --port 10443 --user alice --check
+.\sslvpn-lite-cli.exe --host vpn.example.com --port 10443 --user alice --check
 ```
 
 密码会提示隐藏输入；也可先设 `$env:SSLVPN_LITE_PASSWORD` 环境变量，避免密码进入进程命令行。
@@ -112,12 +112,10 @@ https://github.com/walcew/vpnconnect/blob/main/docs/fortinet-protocol.md。本�
 
 ```powershell
 # Rust stable，默认 host 为 x86_64-pc-windows-gnu；GCC 在 PATH（w64devkit）
-$env:PATH = "$env:USERPROFILE\.cargo\bin;$env:W64DEVKIT_BIN;$env:PATH"
-cargo build --release --workspace
+.\build.ps1
 ```
 
-然后把 `target\release\sslvpn-lite.exe`、`target\release\vpnconnect-helper.exe`（已带 probe 补丁）与
-`dist\wintun.dll` 放在同一目录。`build.ps1` 是等价包装。
+`build.ps1` 会：编 `vpnconnect-helper.exe` → 下载并校验 Wintun 0.14.1 → 把它们用 `include_bytes!` 嵌进 GUI → 生成单文件 `target\release\sslvpn-lite-gui.exe`。
 
 > 本机 w64devkit GCC 16.2 的 `libgcc.a` 需要复制一份到同目录 `libgcc_eh.a` 供 Rust GNU 链接器查找；
 > 这是 GCC 16 的命名差异，不是项目代码问题。
@@ -130,4 +128,4 @@ cargo build --release --workspace
 - 完整隧道会改变系统路由和 DNS，必须管理员；`--probe` 不改网络。
 - 仅 Windows x64、IPv4、FortiGate SSL-VPN 的 `sslvpn-tunnel` v1（PPP）路径；没有 IPv6、DTLS、SAML、客户端证书。
 - 已在管理员子进程上完成一次真实 Wintun 全链路验证（隧道 IP、57 条分流路由、退出后无残留），详见 [VALIDATION.md](./VALIDATION.md)。
-- 本次网关的证书是自签名证书，固定指纹 `<redacted-demo-fingerprint>` 后才通过 TLS 校验；换网关或换证书时按提示取新指纹。
+- 自签名网关证书须经用户确认后以 `--pin <SHA-256>` 精确固定；不要在公开仓库写真实指纹。
