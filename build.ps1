@@ -5,7 +5,7 @@
 $ErrorActionPreference = 'Continue'
 $root = $PSScriptRoot
 if (-not $env:W64DEVKIT_BIN) {
-    $candidate = Join-Path (Split-Path $root -Parent) 'tools\w64\w64devkit\bin'
+    $candidate = Join-Path $root 'tools\w64\w64devkit\bin'
     if (Test-Path (Join-Path $candidate 'gcc.exe')) { $env:W64DEVKIT_BIN = $candidate }
 }
 if ($env:W64DEVKIT_BIN) { $env:PATH = "$env:W64DEVKIT_BIN;$env:PATH" }

@@ -6,13 +6,13 @@
 *.log
 
 # Build output
-/sslvpn-lite/target/
-/sslvpn-lite/vpnlite-gui/target/
-/sslvpn-lite/vpnlite/target/
+/target/
+/vpnlite-gui/target/
+/vpnlite/target/
 
 # Local-only connection details and built binaries (release zip is produced by Actions).
-/sslvpn-lite/dist/
-/sslvpn-lite/screenshots/*.tmp
+/dist/
+/screenshots/*.tmp
 
 # Local machine settings / scratch notes
 *.private.*
