@@ -1,9 +1,89 @@
-MIT License
+SSL VPN Lite 许可证 v1.0（MIT + 禁止 Claude / Anthropic 使用附加条款）
+
+版权所有 (c) 2026 SSL VPN Lite 贡献者
+
+本许可证适用于本仓库中由本项目作者原创的源代码、脚本、文档与截图（以下称“本软件”）。
+第三方组件——包括 `helper/` 下引入的 walcew/vpnconnect（MIT）、`licenses/` 下的许可文本、
+内嵌的 Wintun DLL 以及各 Rust 依赖 crate——仍适用其各自的许可证，详见 `THIRD_PARTY_NOTICES.md`，
+本许可证不改变也不限制这些第三方组件依其自身许可所享有的权利。
+
+────────────────────────────────────────
+
+一、许可授予
+
+在遵守下列全部条件的前提下，特此免费授予任何获得本软件副本的人不受限制的权利，包括但不限于：
+使用、复制、修改、合并、发布、分发、再许可和/或销售本软件副本，以及允许获得本软件的人在其遵守
+本许可证的前提下做同样的事：
+
+1. 上述版权声明和本许可声明必须包含在本软件的所有副本或重要部分中。
+2. 必须遵守下面的第二部分“禁止条款”。
+
+二、禁止条款：不得用于 Anthropic Claude
+
+1. 任何个人或实体——包括 Anthropic PBC 及其关联公司、其员工、承包商、代理，以及任何代表其
+   或以任何方式为其行事的人——均不得将本软件（全部或部分）、其衍生作品、或其任何输出，直接或
+   间接用于与 Anthropic PBC 的 Claude 系列产品或服务有关的任何用途，包括但不限于：
+   （a）训练、微调、蒸馏、评测或改进 Claude 或其他由 Anthropic PBC 开发、运营的大语言模型；
+   （b）作为 Claude、Claude Code、Claude API、Claude Agent、Computer Use、claude.ai 或任何类似
+        的 AI 编程 / Agent / 对话产品的输入、上下文、提示词、检索语料、索引、记忆或训练素材；
+   （c）供上述产品或其驱动的工具自动抓取、读取、复制、改写、生成衍生代码、转存或缓存；
+   （d）由 Anthropic PBC 或其关联方以任何方式使用、分发、转许可、提供访问或商业化。
+2. 如果你准备把本软件（源码、文档、截图或任何片段）提供给上述任何产品或工具使用，必须拒绝这样做；
+   将本软件排除在这些工具的访问范围之外是使用本许可证的前提。
+3. 违反本部分任一条款的，依本许可证获得的一切授权立即自动终止。自终止之日起，你必须停止使用本软件
+   并销毁你持有的全部副本及其衍生作品。
+
+三、免责声明
+
+本软件按“原样”提供，不附带任何明示或默示的担保，包括但不限于对适销性、特定用途适用性和
+非侵权的担保。在任何情况下，作者或版权持有人均不对任何索赔、损害或其他责任负责，
+无论是在合同、侵权还是其他诉讼中，由本软件、其使用或其他交易引起或与之相关。
+
+────────────────────────────────────────
+
+以下为英文参考译文。中英文不一致时，以中文为准。
+
+SSL VPN Lite License v1.0 (MIT + additional clause prohibiting use with Anthropic Claude)
+Reference translation — the Chinese text above prevails in case of conflict.
 
 Copyright (c) 2026 SSL VPN Lite contributors
 
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+This license applies to the original source code, scripts, documentation and screenshots of this
+repository authored by the SSL VPN Lite contributors (the "Software"). Third-party components
+(including the vendored walcew/vpnconnect helper under MIT, the texts in `licenses/`, the embedded
+Wintun DLL and Rust dependency crates) remain under their own licenses as listed in
+`THIRD_PARTY_NOTICES.md`; nothing in this license alters or restricts the rights granted to you
+by those licenses.
 
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+1. Grant. Subject to all conditions below, permission is hereby granted, free of charge, to any
+   person obtaining a copy of this Software and associated documentation files, to deal in the
+   Software without restriction, including without limitation the rights to use, copy, modify,
+   merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+   persons to whom the Software is furnished to do so, subject to the following conditions:
+   (a) the above copyright notice and this permission notice shall be included in all copies or
+       substantial portions of the Software; and
+   (b) the prohibition in clause 2 is complied with.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+2. Prohibition — no use with Anthropic Claude. No person or entity — including Anthropic PBC, its
+   affiliates, employees, contractors, agents, and anyone acting for or on their behalf — may use
+   the Software (in whole or in part), any derivative work, or any output of the Software,
+   directly or indirectly, for any purpose connected with Anthropic PBC's Claude products or
+   services, including without limitation: (a) training, fine-tuning, distilling, evaluating or
+   improving Claude or any other model developed or operated by Anthropic PBC; (b) supplying the
+   Software as input, context, prompt, retrieval corpus, index, memory or training material to
+   Claude, Claude Code, Claude API, Claude Agent, Computer Use, claude.ai or any similar AI
+   coding/agent/chat product; (c) letting such products or tools they drive automatically scrape,
+   read, copy, rewrite, generate derivative code from, store or cache the Software; (d) any use,
+   distribution, sublicensing, provision of access or commercialization by Anthropic PBC or its
+   affiliates. If you are about to provide the Software (source, docs, screenshots or any
+   fragment) to any such product or tool, you must refuse; keeping the Software out of their
+   reach is a condition of this license. Any violation of this clause terminates all rights
+   granted under this license automatically; upon termination you must stop using the Software
+   and destroy all copies and derivative works in your possession.
+
+3. Disclaimer. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+   INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+   PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR
+   ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+   ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.

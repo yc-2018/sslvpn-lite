@@ -1,49 +1,49 @@
-# Changelog
+# 更新日志
 
 ## v0.3.5
 
-- Add multiple connection profiles shown as tabs: create, rename, switch and delete profiles, with the active profile remembered across restarts.
-- Each profile stores its own gateway, port, username, certificate fingerprint, auto-reconnect setting and password (Windows Credential Manager entries are per-profile; the migrated first profile keeps the existing credential).
-- Permanently migrate legacy single-profile `settings.json` into the multi-profile format without losing existing values.
-- Use the same blue check-mark artwork for the EXE resource, window icon and tray icon.
+- 新增多配置标签页：支持新建、重命名、切换和删除配置；当前选中的标签页在重启后保持。
+- 每个配置独立保存网关、端口、账号、证书指纹、自动重连开关和密码（Windows 凭据管理器按配置分别存储；从旧版迁移过来的首个配置沿用原有的凭据）。
+- 旧版单配置的 `settings.json` 会无损地永久迁移为多配置格式，不丢失任何已有值。
+- EXE 资源图标、窗口图标和托盘图标统一使用同一套蓝底白勾图标。
 
 ## v0.3.4
 
-- Embed a Windows icon resource into `sslvpn-lite.exe` so Explorer, the taskbar and shortcuts show the blue check-mark icon instead of a generic executable icon.
-- Set the same icon for the GUI window.
+- 把 Windows 图标资源嵌入 `sslvpn-lite.exe`，资源管理器、任务栏和快捷方式都显示蓝底白勾图标，而不再显示通用程序图标。
+- GUI 窗口也使用同一图标。
 
 ## v0.3.3
 
-- Enable the real Windows system clipboard: selected text in gateway/port/account fields can now be copied with Ctrl+C and pasted into other apps.
-- Automatic first-use certificate pinning: when an untrusted gateway certificate is refused and no pin is saved, fill and save its SHA-256 digest and automatically retry once; existing mismatched pins are still not replaced silently.
-- Clarify the advanced certificate field and why a trusted gateway certificate needs no manual fingerprint.
-- Single-instance launch: a second double-click activates the existing window (including a hidden-to-tray window) and exits instead of opening another copy.
+- 启用真正的 Windows 系统剪贴板：网关/端口/账号输入框里选中的文字现在可以用 Ctrl+C 复制并粘贴到其他程序。
+- 首次使用自动固定证书：遇到不受信任的网关证书且没有保存过的指纹时，自动填入并保存其 SHA-256 指纹后立即重试一次；已保存的指纹与网关不匹配时仍不会静默替换。
+- 优化高级证书指纹输入框的说明，解释为什么受信任的网关证书不需要手动填指纹。
+- 单实例运行：再次双击执行时激活已存在的窗口（包括隐藏到托盘的窗口）后退出，不再多开一个副本。
 
 ## v0.3.2
 
-- GUI is now distributed as exactly one file: `dist/sslvpn-lite.exe`; helper and Wintun are embedded, and the GitHub Release attaches only that EXE.
-- Window layout is responsive and scrollable: default 720x600, minimum 460x360, no more fixed 760px content width or oversized input fields.
-- Fixed multi-monitor DPI resizing: minimum window size is now stored in logical points and recalculated when moving between 200% and 100% monitors; resizing from window edges no longer jumps to a huge minimum size.
-- Tray right-click menu: "显示主窗口" / "退出并断开连接"; left-click still restores the window.
+- GUI 分发改为严格的单文件 `dist/sslvpn-lite.exe`：helper 和 Wintun 都已内嵌，GitHub Release 只附这一个 EXE。
+- 窗口布局自适应且可滚动：默认 720x600，最小 460x360，不再使用固定 760 像素内容宽度和过大的输入框。
+- 修复多显示器 DPI 切换时的缩放问题：最小窗口尺寸改为按逻辑点保存并在 200% 与 100% 显示器之间移动时重新计算；从窗口边缘拖拽缩放时不再跳到巨大的最小尺寸。
+- 托盘右键菜单提供“显示主窗口”/“退出并断开连接”；左键单击仍恢复窗口。
 
 ## v0.3.1
 
-- Release is now a single portable `sslvpn-lite.exe`: vpnconnect-helper and wintun.dll are embedded and extracted on first run.
-- GitHub Release attaches EXE files directly (no ZIP): `sslvpn-lite.exe`, optional `sslvpn-lite-cli.exe`, and SHA256SUMS.
+- 发布物改为单个便携的 `sslvpn-lite.exe`：vpnconnect-helper 和 wintun.dll 内嵌其中，首次运行时释放。
+- GitHub Release 直接附带 EXE（不再打 ZIP）：`sslvpn-lite.exe`、可选的 `sslvpn-lite-cli.exe`，以及 SHA256SUMS。
 
 ## v0.3.0
 
-- GUI: show version at top right; add "检测更新" (reads GitHub Releases latest API) and "问题反馈" (opens GitHub Issues).
-- GUI: close button hides to tray without disconnecting; tray icon click restores; add "隐藏到托盘" and "退出".
-- Start vpnconnect-helper with `CREATE_NO_WINDOW` so no black console window appears.
-- Docs/screenshot: all README screenshots now use made-up demo data only.
-- CI: tag-triggered Windows build uploads zip to GitHub Releases.
+- GUI：右上角显示版本号；新增“检测更新”（读取 GitHub Releases latest API）和“问题反馈”（打开 GitHub Issues）。
+- GUI：关闭按钮只隐藏到托盘、不断开连接；单击托盘图标恢复；新增“隐藏到托盘”和“退出”。
+- 用 `CREATE_NO_WINDOW` 启动 vpnconnect-helper，不再出现黑色控制台窗口。
+- 文档/截图：README 截图全部改用虚构的演示数据。
+- CI：推送 tag 触发 Windows 构建并把 zip 上传到 GitHub Releases。
 
 ## v0.2.0
 
-- Native Windows GUI with Chinese fonts, saved account/password via Windows Credential Manager.
-- Optional auto-reconnect and logon auto-start task.
+- 原生 Windows GUI，支持中文显示；账号密码通过 Windows 凭据管理器保存。
+- 可选断线自动重连和登录时自启动任务。
 
 ## v0.1.0
 
-- Rust SSL VPN CLI + `--probe` diagnostic mode, pinned TLS certificate support, Wintun tunnel on Windows.
+- Rust 版 SSL VPN 命令行客户端 + `--probe` 诊断模式，支持固定 TLS 证书指纹，Windows 下使用 Wintun 隧道。

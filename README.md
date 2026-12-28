@@ -118,7 +118,8 @@ GUI 的“高级：服务器证书指纹”就是上述 `--pin`：它是证书�
 ├── helper/                    vpnconnect-helper 的 MIT 源码快照（见 THIRD_PARTY_NOTICES.md）
 ├── dist/                      唯一的单文件产物 sslvpn-lite.exe（构建生成）
 ├── build.ps1                  从源码构建
-├── licenses/                  vpnconnect 的 MIT 许可原文
+├── licenses/                  第三方许可原文（vpnconnect MIT、Wintun）
+├── LICENSE                    本项目原创代码的许可协议（MIT + 禁止 Claude/Anthropic 使用条款）
 ├── screenshots/               README 用的演示截图
 ├── .github/workflows/         release.yml：推 v* tag 自动构建并发布
 ├── CHANGELOG.md
@@ -178,3 +179,12 @@ GitHub Actions 在推送 `v*` tag 时会用 Windows runner 自动构建并发布
 
 独立互操作项目，不隶属 Fortinet，也不包含 FortiClient 代码。未绕过证书校验或 MFA。
 协议实现基于 MIT 许可的 walcew/vpnconnect（见 `THIRD_PARTY_NOTICES.md`）。
+
+## 许可协议
+
+本项目原创代码（`vpnlite/`、`vpnlite-gui/`、脚本、文档与截图）采用 **SSL VPN Lite License v1.0**：
+在 MIT 许可的基础上附加**禁止用于 Anthropic Claude / Claude Code / Claude API 等 Claude 系列产品**的条款
+（包括训练、作为上下文/提示词、代码生成、自动抓取等任何直接或间接用途），完整条款见 [LICENSE](./LICENSE)。
+
+引入的第三方组件（`helper/` 下的 walcew/vpnconnect、`licenses/` 下的许可文本、Wintun、Rust 依赖 crate）
+仍按各自的许可（MIT / Apache-2.0 / Wintun 预编译二进制许可等）使用与分发，不受上述附加条款影响，详见 `THIRD_PARTY_NOTICES.md`。

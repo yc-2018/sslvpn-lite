@@ -2,7 +2,7 @@
 name = "sslvpn-lite-gui"
 version = "0.3.5"
 edition = "2021"
-license = "MIT"
+license-file = "../LICENSE"
 description = "Native Windows GUI for SSL VPN Lite: save credentials, auto-reconnect, start at logon."
 
 [dependencies]
