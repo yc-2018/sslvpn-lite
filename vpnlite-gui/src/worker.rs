@@ -4,7 +4,9 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -29,6 +31,8 @@ pub struct ConnectConfig {
 
 pub enum WorkerCommand {
     Stop,
+    /// 退出程序专用：走同一套优雅断开以清理路由/DNS，但使用更短的兜底超时。
+    Quit,
 }
 
 #[derive(Debug)]
@@ -56,19 +60,43 @@ pub enum UiEvent {
 pub struct WorkerHandle {
     pub command: Sender<WorkerCommand>,
     pub join: JoinHandle<()>,
+    child_pid: Arc<AtomicU32>,
+}
+
+impl WorkerHandle {
+    /// 非阻塞兜底：确保退出时 Helper 子进程不会残留。
+    pub fn kill_helper(&self) {
+        let pid = self.child_pid.load(Ordering::Relaxed);
+        if pid == 0 {
+            return;
+        }
+        unsafe {
+            let handle = windows_sys::Win32::System::Threading::OpenProcess(
+                windows_sys::Win32::System::Threading::PROCESS_TERMINATE,
+                0,
+                pid,
+            );
+            if !handle.is_null() {
+                windows_sys::Win32::System::Threading::TerminateProcess(handle, 1);
+                windows_sys::Win32::Foundation::CloseHandle(handle);
+            }
+        }
+    }
 }
 
 pub fn start(config: ConnectConfig, events: Sender<UiEvent>) -> WorkerHandle {
     let (command, receiver) = mpsc::channel();
     let sender = events.clone();
+    let child_pid = Arc::new(AtomicU32::new(0));
+    let worker_pid = child_pid.clone();
     let join = thread::spawn(move || {
-        run_worker(config, sender.clone(), receiver);
+        run_worker(config, sender.clone(), receiver, worker_pid);
         let _ = sender.send(UiEvent::Ended);
     });
-    WorkerHandle { command, join }
+    WorkerHandle { command, join, child_pid }
 }
 
-struct ChildGuard(Option<Child>);
+struct ChildGuard(Option<Child>, Arc<AtomicU32>);
 
 impl Drop for ChildGuard {
     fn drop(&mut self) {
@@ -76,6 +104,7 @@ impl Drop for ChildGuard {
             let _ = child.kill();
             let _ = child.wait();
         }
+        self.1.store(0, Ordering::Relaxed);
     }
 }
 
@@ -134,7 +163,12 @@ fn text(value: &Value, key: &str) -> Option<String> {
     value.get(key).and_then(Value::as_str).map(str::to_owned)
 }
 
-fn run_worker(config: ConnectConfig, events: Sender<UiEvent>, commands: mpsc::Receiver<WorkerCommand>) {
+fn run_worker(
+    config: ConnectConfig,
+    events: Sender<UiEvent>,
+    commands: mpsc::Receiver<WorkerCommand>,
+    child_pid: Arc<AtomicU32>,
+) {
     let helper = match helper_path() {
         Ok(helper) => helper,
         Err(error) => {
@@ -163,7 +197,8 @@ fn run_worker(config: ConnectConfig, events: Sender<UiEvent>, commands: mpsc::Re
             return;
         }
     };
-    let mut guard = ChildGuard(Some(child));
+    child_pid.store(child.id(), Ordering::Relaxed);
+    let mut guard = ChildGuard(Some(child), child_pid);
     let child_ref = guard.0.as_mut().expect("just spawned");
     let pipe = match wait_for_pipe(Duration::from_secs(8), child_ref) {
         Ok(pipe) => pipe,
@@ -223,21 +258,44 @@ fn run_worker(config: ConnectConfig, events: Sender<UiEvent>, commands: mpsc::Re
 
     let mut started = false;
     let mut stopping = false;
+    let mut quitting = false;
     let mut stop_deadline: Option<Instant> = None;
 
     loop {
-        while let Ok(WorkerCommand::Stop) = commands.try_recv() {
-            if !stopping {
-                stopping = true;
-                stop_deadline = Some(Instant::now() + Duration::from_secs(10));
-                let _ = events.send(UiEvent::Disconnecting);
-                if send_json(&mut writer, &json!({"v": 2, "cmd": "disconnect"})).is_err() {
-                    return;
+        while let Ok(command) = commands.try_recv() {
+            match command {
+                WorkerCommand::Stop => {
+                    if !stopping {
+                        stopping = true;
+                        stop_deadline = Some(Instant::now() + Duration::from_secs(10));
+                        let _ = events.send(UiEvent::Disconnecting);
+                        if send_json(&mut writer, &json!({"v": 2, "cmd": "disconnect"})).is_err() {
+                            return;
+                        }
+                    }
+                }
+                WorkerCommand::Quit => {
+                    quitting = true;
+                    // 如果之前点过“断开连接”已经在走 10 秒超时，收紧为最多再 3 秒。
+                    let deadline = Instant::now() + Duration::from_secs(3);
+                    stop_deadline = Some(match stop_deadline {
+                        Some(existing) if existing < deadline => existing,
+                        _ => deadline,
+                    });
+                    if !stopping {
+                        stopping = true;
+                        let _ = events.send(UiEvent::Disconnecting);
+                        if send_json(&mut writer, &json!({"v": 2, "cmd": "disconnect"})).is_err() {
+                            return;
+                        }
+                    }
                 }
             }
         }
         if stop_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-            let _ = events.send(UiEvent::Fatal("断开超时，Helper 未响应".into()));
+            if !quitting {
+                let _ = events.send(UiEvent::Fatal("断开超时，Helper 未响应".into()));
+            }
             break;
         }
 

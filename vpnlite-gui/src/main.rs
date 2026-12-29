@@ -100,10 +100,13 @@ struct App {
     screenshot_delay: Duration,
     screenshot_done: bool,
     started_at: Instant,
+    winit_window: Option<std::sync::Arc<winit::window::Window>>,
     tray: Option<tray::TrayIcon>,
     tray_tooltip: String,
+    icon_connected: Option<bool>,
     hidden_to_tray: bool,
     quitting: bool,
+    quit_started_at: Option<Instant>,
     update_tx: Sender<Result<Option<github::ReleaseInfo>, String>>,
     update_rx: Receiver<Result<Option<github::ReleaseInfo>, String>>,
     update_status: Option<String>,
@@ -137,7 +140,7 @@ impl App {
         };
         let (events_tx, events_rx) = mpsc::channel();
         let (update_tx, update_rx) = mpsc::channel();
-        let tray = make_tray_icon()
+        let tray = make_tray_icon(false)
             .and_then(|icon| {
                 tray::TrayIconBuilder::new()
                     .with_tooltip("SSL VPN Lite — 未连接")
@@ -180,10 +183,13 @@ impl App {
             ),
             screenshot_done: false,
             started_at: Instant::now(),
+            winit_window: cc.winit_window().cloned(),
             tray,
             tray_tooltip: "SSL VPN Lite — 未连接".into(),
+            icon_connected: None,
             hidden_to_tray: false,
             quitting: false,
+            quit_started_at: None,
             update_tx,
             update_rx,
             update_status: None,
@@ -210,7 +216,32 @@ impl App {
                 "连接成功。".into(),
             ];
         }
+        app.sync_icons();
         app
+    }
+
+    fn sync_icons(&mut self) {
+        let connected = self.phase == Phase::Connected;
+        if self.icon_connected == Some(connected) {
+            return;
+        }
+        if let Ok(icon) = make_tray_icon(connected) {
+            if let Some(tray) = &self.tray {
+                let _ = tray.set_icon(Some(icon));
+            }
+        }
+        if let Some(window) = &self.winit_window {
+            if let Some(icon) = make_window_icon(connected) {
+                // winit 的 set_window_icon 只设置 ICON_SMALL（标题栏），任务栏用的是 ICON_BIG。
+                window.set_window_icon(Some(icon.clone()));
+                #[cfg(target_os = "windows")]
+                {
+                    use winit::platform::windows::WindowExtWindows;
+                    window.set_taskbar_icon(Some(icon));
+                }
+            }
+        }
+        self.icon_connected = Some(connected);
     }
 
     fn push_log(&mut self, line: impl Into<String>) {
@@ -496,6 +527,31 @@ impl App {
         }
     }
 
+    fn begin_quit(&mut self, ctx: &egui::Context) {
+        if self.quitting {
+            return;
+        }
+        self.quitting = true;
+        self.quit_started_at = Some(Instant::now());
+        self.auto_connect_once = false;
+        self.auto_pin_retry_pending = false;
+        self.phase = Phase::Disconnecting;
+        self.detail = "正在退出，清理 VPN 连接与路由…".into();
+        if let Some(worker) = &self.worker {
+            let _ = worker.command.send(WorkerCommand::Quit);
+        }
+        if self.hidden_to_tray {
+            self.hidden_to_tray = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            native_show_window();
+        }
+        if let Some(tray) = &self.tray {
+            let _ = tray.set_tooltip(Some("SSL VPN Lite — 正在退出…"));
+        }
+        ctx.request_repaint();
+    }
+
     fn start_update_check(&mut self) {
         if self.update_waiting {
             return;
@@ -567,7 +623,7 @@ impl App {
                             let valid_digest = digest.len() == 64
                                 && digest.bytes().all(|byte| byte.is_ascii_hexdigit());
                             self.pin = digest.clone();
-                            if pin_was_empty && valid_digest && !self.auto_pin_retry_used {
+                            if pin_was_empty && valid_digest && !self.auto_pin_retry_used && !self.quitting {
                                 self.auto_pin_retry_used = true;
                                 self.auto_pin_retry_pending = true;
                                 self.phase = Phase::Connecting;
@@ -597,9 +653,11 @@ impl App {
                 }
                 UiEvent::Ended => {
                     if let Some(worker) = self.worker.take() {
-                        let _ = worker.join.join();
+                        if worker.join.is_finished() {
+                            let _ = worker.join.join();
+                        }
                     }
-                    if self.auto_pin_retry_pending {
+                    if self.auto_pin_retry_pending && !self.quitting {
                         self.auto_pin_retry_pending = false;
                         self.start_connection_inner(true);
                         if self.worker.is_some() {
@@ -847,8 +905,7 @@ impl App {
             native_hide_window();
         }
         if quit_clicked {
-            self.quitting = true;
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            self.begin_quit(ui.ctx());
         }
         if update_clicked { self.start_update_check(); }
         if feedback_clicked { open_url(github::ISSUES_URL); }
@@ -869,6 +926,9 @@ impl eframe::App for App {
             self.hidden_to_tray = true;
         }
         while let Ok(event) = tray::TrayIconEvent::receiver().try_recv() {
+            if self.quitting {
+                continue;
+            }
             let show = matches!(
                 &event,
                 tray::TrayIconEvent::Click {
@@ -903,14 +963,33 @@ impl eframe::App for App {
                         native_show_window();
                     }
                     Some(TrayMenuChoice::Quit) => {
-                        self.quitting = true;
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        self.begin_quit(ctx);
                     }
                     None => {}
                 }
             }
         }
         self.poll_events();
+        self.sync_icons();
+        if self.quitting {
+            // 后台最多等待 3 秒完成网络清理，3.8 秒仍未结束则强制收尾；期间界面持续重绘。
+            let timed_out = self
+                .quit_started_at
+                .is_some_and(|started| started.elapsed() >= Duration::from_millis(3800));
+            if timed_out {
+                if let Some(worker) = &self.worker {
+                    worker.kill_helper();
+                }
+            }
+            if self.worker.is_none() || timed_out {
+                self.tray.take();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                ctx.request_repaint();
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(50));
+            }
+            return;
+        }
         while let Ok(result) = self.update_rx.try_recv() {
             self.update_waiting = false;
             match result {
@@ -938,6 +1017,20 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if self.quitting {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Progress);
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(110.0);
+                    ui.add(egui::Spinner::new().size(38.0));
+                    ui.add_space(18.0);
+                    ui.heading(RichText::new("正在退出…").size(26.0).strong().color(BLUE));
+                    ui.add_space(10.0);
+                    ui.label(RichText::new("正在断开 VPN 并恢复网络，完成后将自动关闭，无需重复点击。").size(15.0).color(GREY));
+                });
+            });
+            return;
+        }
         self.draw(ui);
         if self.auto_connect_once {
             self.auto_connect_once = false;
@@ -972,9 +1065,14 @@ impl eframe::App for App {
 
 impl Drop for App {
     fn drop(&mut self) {
+        // 绝不在 UI 线程阻塞 join：否则窗口尚未销毁，用户看到的就是卡死无响应。
         if let Some(worker) = self.worker.take() {
-            let _ = worker.command.send(WorkerCommand::Stop);
-            let _ = worker.join.join();
+            let _ = worker.command.send(WorkerCommand::Quit);
+            if worker.join.is_finished() {
+                let _ = worker.join.join();
+            } else {
+                worker.kill_helper();
+            }
         }
     }
 }
@@ -985,15 +1083,32 @@ fn format_bytes(n: u64) -> String {
     else { format!("{:.1} MB", n as f64 / (1024.0 * 1024.0)) }
 }
 
-fn make_tray_icon() -> Result<tray::Icon, String> {
+fn icon_png(connected: bool) -> &'static [u8] {
+    if connected {
+        include_bytes!("../assets/sslvpn-lite-red-256.png")
+    } else {
+        include_bytes!("../assets/sslvpn-lite-blue-256.png")
+    }
+}
+
+fn make_tray_icon(connected: bool) -> Result<tray::Icon, String> {
     const SIDE: u32 = 32;
-    let source = image::load_from_memory(include_bytes!("../assets/sslvpn-lite-256.png"))
-        .map_err(|e| e.to_string())?;
+    let source = image::load_from_memory(icon_png(connected)).map_err(|e| e.to_string())?;
     let rgba = source
         .resize_exact(SIDE, SIDE, image::imageops::FilterType::Lanczos3)
         .to_rgba8()
         .into_raw();
     tray::Icon::from_rgba(rgba, SIDE, SIDE).map_err(|e| e.to_string())
+}
+
+fn make_window_icon(connected: bool) -> Option<winit::window::Icon> {
+    const SIDE: u32 = 64;
+    let source = image::load_from_memory(icon_png(connected)).ok()?;
+    let rgba = source
+        .resize_exact(SIDE, SIDE, image::imageops::FilterType::Lanczos3)
+        .to_rgba8()
+        .into_raw();
+    winit::window::Icon::from_rgba(rgba, SIDE, SIDE).ok()
 }
 
 fn summarize_log(line: &str) -> String {
@@ -1311,7 +1426,7 @@ fn main() {
     }
     let autostart = args.iter().any(|a| a == "--autostart");
     let mut viewport = egui::ViewportBuilder::default().with_inner_size(DEFAULT_WINDOW_SIZE);
-    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/sslvpn-lite-256.png")) {
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(icon_png(false)) {
         viewport = viewport.with_icon(icon);
     }
     let options = eframe::NativeOptions {
