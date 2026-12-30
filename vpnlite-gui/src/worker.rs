@@ -66,20 +66,20 @@ pub struct WorkerHandle {
 impl WorkerHandle {
     /// 非阻塞兜底：确保退出时 Helper 子进程不会残留。
     pub fn kill_helper(&self) {
-        let pid = self.child_pid.load(Ordering::Relaxed);
-        if pid == 0 {
-            return;
-        }
-        unsafe {
-            let handle = windows_sys::Win32::System::Threading::OpenProcess(
-                windows_sys::Win32::System::Threading::PROCESS_TERMINATE,
-                0,
-                pid,
-            );
-            if !handle.is_null() {
-                windows_sys::Win32::System::Threading::TerminateProcess(handle, 1);
-                windows_sys::Win32::Foundation::CloseHandle(handle);
-            }
+        terminate_helper_pid(self.child_pid.load(Ordering::Relaxed));
+    }
+
+    /// 供退出守护线程使用：阻塞等待 worker 线程完成断开与清理；超时强杀 helper 并收尾。
+    pub fn wait_or_kill_helper(self, timeout: Duration) {
+        let child_pid = self.child_pid.clone();
+        let (done_tx, done_rx) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = self.join.join();
+            let _ = done_tx.send(());
+        });
+        if done_rx.recv_timeout(timeout).is_err() {
+            terminate_helper_pid(child_pid.load(Ordering::Relaxed));
+            let _ = done_rx.recv_timeout(Duration::from_millis(500));
         }
     }
 }
@@ -94,6 +94,23 @@ pub fn start(config: ConnectConfig, events: Sender<UiEvent>) -> WorkerHandle {
         let _ = sender.send(UiEvent::Ended);
     });
     WorkerHandle { command, join, child_pid }
+}
+
+fn terminate_helper_pid(pid: u32) {
+    if pid == 0 {
+        return;
+    }
+    unsafe {
+        let handle = windows_sys::Win32::System::Threading::OpenProcess(
+            windows_sys::Win32::System::Threading::PROCESS_TERMINATE,
+            0,
+            pid,
+        );
+        if !handle.is_null() {
+            windows_sys::Win32::System::Threading::TerminateProcess(handle, 1);
+            windows_sys::Win32::Foundation::CloseHandle(handle);
+        }
+    }
 }
 
 struct ChildGuard(Option<Child>, Arc<AtomicU32>);

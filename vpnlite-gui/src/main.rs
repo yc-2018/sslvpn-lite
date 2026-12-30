@@ -86,6 +86,8 @@ struct App {
 
     phase: Phase,
     detail: String,
+    tunnel_ip: String,
+    ip_copied_at: Option<Instant>,
     notice: Option<String>,
     notice_ok: bool,
     logs: Vec<String>,
@@ -94,6 +96,8 @@ struct App {
     events_tx: Sender<UiEvent>,
     events_rx: Receiver<UiEvent>,
     auto_connect_once: bool,
+    tray_connect_pending: bool,
+    connection_profile_id: Option<String>,
     auto_pin_retry_pending: bool,
     auto_pin_retry_used: bool,
     screenshot_path: Option<String>,
@@ -106,7 +110,11 @@ struct App {
     icon_connected: Option<bool>,
     hidden_to_tray: bool,
     quitting: bool,
-    quit_started_at: Option<Instant>,
+    exit_cleanup_thread: std::sync::Arc<std::sync::Mutex<Option<std::thread::JoinHandle<()>>>>,
+    instance_mutex: Option<usize>,
+    waiting_for_previous_exit: bool,
+    wait_exit_started_at: Instant,
+    wait_autostart_after_claim: bool,
     update_tx: Sender<Result<Option<github::ReleaseInfo>, String>>,
     update_rx: Receiver<Result<Option<github::ReleaseInfo>, String>>,
     update_status: Option<String>,
@@ -164,6 +172,8 @@ impl App {
             active_profile,
             phase: Phase::Idle,
             detail: String::new(),
+            tunnel_ip: String::new(),
+            ip_copied_at: None,
             notice: None,
             notice_ok: true,
             logs: Vec::new(),
@@ -172,6 +182,8 @@ impl App {
             events_tx,
             events_rx,
             auto_connect_once: false,
+            tray_connect_pending: false,
+            connection_profile_id: None,
             auto_pin_retry_pending: false,
             auto_pin_retry_used: false,
             screenshot_path: std::env::var("SSLVPN_LITE_SCREENSHOT").ok(),
@@ -189,7 +201,11 @@ impl App {
             icon_connected: None,
             hidden_to_tray: false,
             quitting: false,
-            quit_started_at: None,
+            exit_cleanup_thread: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            instance_mutex: None,
+            waiting_for_previous_exit: false,
+            wait_exit_started_at: Instant::now(),
+            wait_autostart_after_claim: false,
             update_tx,
             update_rx,
             update_status: None,
@@ -205,7 +221,8 @@ impl App {
         // README screenshot only: pretend to be connected with made-up data. No network activity.
         if std::env::var_os("SSLVPN_LITE_DEMO").is_some() {
             app.phase = Phase::Connected;
-            app.detail = "隧道 IP 10.0.0.5 · 按网关下发的分流路由".into();
+            app.tunnel_ip = "10.0.0.5".into();
+            app.detail = "按网关下发的分流路由".into();
             app.bandwidth = (1_030_000, 38_900);
             app.logs = vec![
                 "已从 Windows 凭据管理器载入保存的密码。".into(),
@@ -379,7 +396,7 @@ impl App {
         self.phase = Phase::Idle;
         self.detail.clear();
         self.set_notice(
-            "已新建配置。填写网关、账号和密码后点“连接”或“保存账号和密码”。",
+            "已新建配置。填写网关、账号和密码后点“连接”。",
             true,
         );
         if let Err(error) = self.save_profiles_only() {
@@ -429,21 +446,6 @@ impl App {
             }
         }
         Ok(())
-    }
-
-    fn handle_save_clicked(&mut self) {
-        self.notice = None;
-        match self.save_all() {
-            Ok(()) => {
-                if self.remember_password {
-                    self.set_notice("已保存所有配置：账号写入设置文件，密码写入 Windows 凭据管理器。", true);
-                } else {
-                    self.set_notice("已保存设置（未保存密码）。", true);
-                }
-                self.push_log("设置已保存。");
-            }
-            Err(error) => self.set_notice(format!("保存失败：{error}"), false),
-        }
     }
 
     fn start_connection(&mut self) {
@@ -515,13 +517,94 @@ impl App {
         } else {
             "开始连接…"
         });
+        self.connection_profile_id = self
+            .profiles
+            .get(self.active_profile)
+            .map(|profile| profile.id.clone());
         self.worker = Some(worker::start(config, self.events_tx.clone()));
+    }
+
+    fn tray_profile_items(&self) -> Vec<TrayProfileMenuItem> {
+        self.profiles
+            .iter()
+            .enumerate()
+            .map(|(index, profile)| {
+                let is_active = index == self.active_profile;
+                let raw_name = if is_active { self.profile_name.trim() } else { profile.name.trim() };
+                let name = if raw_name.is_empty() {
+                    format!("配置 {}", index + 1)
+                } else {
+                    raw_name.to_string()
+                };
+                let host = if is_active { self.host.trim() } else { profile.host.trim() };
+                let username = if is_active { self.username.trim() } else { profile.username.trim() };
+                let mut password_ok = is_active && !self.password.is_empty();
+                if !password_ok && profile.remember_password {
+                    password_ok = credstore::read(&profile.id).map(|p| !p.is_empty()).unwrap_or(false);
+                }
+                let mut missing = Vec::new();
+                if host.is_empty() {
+                    missing.push("网关");
+                }
+                if username.is_empty() {
+                    missing.push("账号");
+                }
+                if !password_ok {
+                    missing.push("密码");
+                }
+                let enabled = missing.is_empty();
+                let label = if enabled {
+                    name
+                } else {
+                    format!("{name}（缺{}）", missing.join("、"))
+                };
+                let connected_here = self.worker.is_some()
+                    && self.phase != Phase::Disconnecting
+                    && self.connection_profile_id.as_deref() == Some(profile.id.as_str());
+                TrayProfileMenuItem {
+                    label,
+                    checked: connected_here,
+                    enabled,
+                }
+            })
+            .collect()
+    }
+
+    fn connect_profile_from_tray(&mut self, index: usize) {
+        if self.quitting || index >= self.profiles.len() {
+            return;
+        }
+        if self.phase == Phase::Connected
+            && self.connection_profile_id.as_deref()
+                == self.profiles.get(index).map(|p| p.id.as_str())
+        {
+            return;
+        }
+        if index != self.active_profile {
+            self.sync_active_profile();
+            self.active_profile = index;
+            self.load_active_profile();
+            let _ = self.save_profiles_only();
+        }
+        self.notice = None;
+        self.auto_pin_retry_pending = false;
+        self.auto_pin_retry_used = false;
+        if self.worker.is_some() {
+            self.tray_connect_pending = true;
+            self.request_stop();
+            self.phase = Phase::Disconnecting;
+            self.detail = "正在断开当前连接，随后连接所选配置…".into();
+        } else {
+            self.tray_connect_pending = false;
+            self.start_connection();
+        }
     }
 
     fn request_stop(&mut self) {
         if let Some(worker) = &self.worker {
             let _ = worker.command.send(WorkerCommand::Stop);
             self.auto_pin_retry_pending = false;
+            self.connection_profile_id = None;
             self.phase = Phase::Disconnecting;
             self.detail = "正在断开并恢复网络…".into();
         }
@@ -532,24 +615,35 @@ impl App {
             return;
         }
         self.quitting = true;
-        self.quit_started_at = Some(Instant::now());
         self.auto_connect_once = false;
+        self.tray_connect_pending = false;
         self.auto_pin_retry_pending = false;
         self.phase = Phase::Disconnecting;
-        self.detail = "正在退出，清理 VPN 连接与路由…".into();
-        if let Some(worker) = &self.worker {
+        self.detail = "正在退出，后台清理网络与路由…".into();
+        if let Some(worker) = self.worker.take() {
             let _ = worker.command.send(WorkerCommand::Quit);
+            let cleanup_slot = self.exit_cleanup_thread.clone();
+            // 独立的 OS 线程负责计时与收尾，不依赖隐藏/关闭后的 UI 事件循环回调。
+            let handle = std::thread::spawn(move || {
+                worker.wait_or_kill_helper(Duration::from_secs(4));
+                // 用内核级自终止直接结束整个进程并释放单实例互斥锁，避免 CRT exit() 与后台 IO 锁互等。
+                unsafe {
+                    windows_sys::Win32::System::Threading::TerminateProcess(
+                        windows_sys::Win32::System::Threading::GetCurrentProcess(),
+                        0,
+                    );
+                }
+                std::process::exit(0);
+            });
+            {
+                let mut slot = cleanup_slot.lock().unwrap_or_else(|e| e.into_inner());
+                *slot = Some(handle);
+            }
         }
-        if self.hidden_to_tray {
-            self.hidden_to_tray = false;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-            native_show_window();
-        }
-        if let Some(tray) = &self.tray {
-            let _ = tray.set_tooltip(Some("SSL VPN Lite — 正在退出…"));
-        }
-        ctx.request_repaint();
+        self.tray.take();
+        // 窗口真正销毁立即消失（close_requested 检查已放行 quitting 状态）；
+        // 若有后台清理，main() 在 eframe 退出后继续挂起等待守护线程。
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
     fn start_update_check(&mut self) {
@@ -588,10 +682,13 @@ impl App {
                 UiEvent::Connected { ip, full_tunnel, dns_servers } => {
                     let was_reconnecting = self.phase == Phase::Reconnecting;
                     self.phase = Phase::Connected;
-                    self.detail = format!(
-                        "隧道 IP {ip} · {}",
-                        if full_tunnel { "全流量进入 VPN" } else { "按网关下发的分流路由" }
-                    );
+                    self.tunnel_ip = ip.to_string();
+                    self.detail = (if full_tunnel {
+                        "全流量进入 VPN"
+                    } else {
+                        "按网关下发的分流路由"
+                    })
+                    .to_string();
                     if !dns_servers.is_empty() {
                         self.detail = format!("{} · DNS {}", self.detail, dns_servers.join(", "));
                     }
@@ -657,7 +754,16 @@ impl App {
                             let _ = worker.join.join();
                         }
                     }
-                    if self.auto_pin_retry_pending && !self.quitting {
+                    self.connection_profile_id = None;
+                    if self.tray_connect_pending && !self.quitting {
+                        self.tray_connect_pending = false;
+                        self.auto_pin_retry_pending = false;
+                        self.start_connection();
+                        if self.worker.is_some() {
+                            self.phase = Phase::Connecting;
+                            self.detail = "已切换配置，正在重新连接…".into();
+                        }
+                    } else if self.auto_pin_retry_pending && !self.quitting {
                         self.auto_pin_retry_pending = false;
                         self.start_connection_inner(true);
                         if self.worker.is_some() {
@@ -676,7 +782,6 @@ impl App {
     fn draw(&mut self, ui: &mut egui::Ui) {
         let mut connect_clicked = false;
         let mut disconnect_clicked = false;
-        let mut save_clicked = false;
         let mut hide_clicked = false;
         let mut quit_clicked = false;
         let mut update_clicked = false;
@@ -698,7 +803,7 @@ impl App {
                         if ui.button("检测更新").clicked() { update_clicked = true; }
                         if ui.button("问题反馈").clicked() { feedback_clicked = true; }
                     });
-                    ui.label(RichText::new("极简 FortiGate SSL-VPN 客户端 · 网关、端口、账号、密码").color(GREY));
+                    ui.label(RichText::new("极简 FortiGate SSL-VPN 客户端 · by:仰晨556").color(GREY));
                     if let Some(status) = &self.update_status {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new(status).color(BLUE));
@@ -716,7 +821,36 @@ impl App {
                                 ui.label(format!("↓ {}   ↑ {}", format_bytes(self.bandwidth.0), format_bytes(self.bandwidth.1)));
                             }
                         });
-                        if !self.detail.is_empty() {
+                        if self.phase == Phase::Connected && !self.tunnel_ip.is_empty() {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label("隧道 IP");
+                                let copied = self
+                                    .ip_copied_at
+                                    .is_some_and(|t| t.elapsed() < Duration::from_secs(2));
+                                let label = if copied {
+                                    format!("{} ✓", self.tunnel_ip)
+                                } else {
+                                    self.tunnel_ip.clone()
+                                };
+                                let accent = if copied { GREEN } else { BLUE };
+                                let fill = if copied {
+                                    Color32::from_rgb(232, 246, 238)
+                                } else {
+                                    Color32::from_rgb(234, 241, 252)
+                                };
+                                let button = egui::Button::new(RichText::new(label).color(accent).strong())
+                                    .fill(fill)
+                                    .stroke(egui::Stroke::new(1.0, accent));
+                                let hint = if copied { "已复制到剪贴板" } else { "点击复制隧道 IP" };
+                                if ui.add(button).on_hover_text(hint).clicked() {
+                                    ui.ctx().copy_text(self.tunnel_ip.clone());
+                                    self.ip_copied_at = Some(Instant::now());
+                                }
+                                if !self.detail.is_empty() {
+                                    ui.label(format!("· {}", self.detail));
+                                }
+                            });
+                        } else if !self.detail.is_empty() {
                             ui.label(&self.detail);
                         }
                         if let Some(notice) = &self.notice {
@@ -810,7 +944,13 @@ impl App {
                         });
 
                         ui.add_space(4.0);
-                        ui.checkbox(&mut self.remember_password, "保存账号和密码");
+                        if ui.checkbox(&mut self.remember_password, "记住密码").changed()
+                            && !self.remember_password
+                        {
+                            if let Some(profile) = self.profiles.get(self.active_profile) {
+                                let _ = credstore::delete(&profile.id);
+                            }
+                        }
                         ui.label(RichText::new("密码写入 Windows 凭据管理器").small().color(GREY));
                         ui.checkbox(&mut self.auto_reconnect, "断线后自动重连");
                         ui.checkbox(&mut self.auto_start, "开机自动启动");
@@ -830,14 +970,13 @@ impl App {
                     ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
                 if self.worker.is_some() {
-                    let label = if self.phase == Phase::Disconnecting { "正在断开…" } else { "断开连接" };
-                    if ui
-                        .add_enabled(
-                            self.phase != Phase::Disconnecting,
-                            egui::Button::new(RichText::new(label).size(17.0).color(Color32::WHITE)),
-                        )
-                        .clicked()
-                    {
+                    let disconnecting = self.phase == Phase::Disconnecting;
+                    let label = if disconnecting { "正在断开…" } else { "断开连接" };
+                    let mut button = egui::Button::new(RichText::new(label).size(17.0).color(Color32::WHITE));
+                    if !disconnecting {
+                        button = button.fill(RED);
+                    }
+                    if ui.add_enabled(!disconnecting, button).clicked() {
                         disconnect_clicked = true;
                     }
                 } else if ui
@@ -845,9 +984,6 @@ impl App {
                     .clicked()
                 {
                     connect_clicked = true;
-                }
-                if ui.button("保存账号和密码").clicked() {
-                    save_clicked = true;
                 }
                 if ui.button("隐藏到托盘").clicked() {
                     hide_clicked = true;
@@ -897,7 +1033,6 @@ impl App {
         }
         if connect_clicked { self.start_connection(); }
         if disconnect_clicked { self.request_stop(); }
-        if save_clicked { self.handle_save_clicked(); }
         if hide_clicked {
             self.hidden_to_tray = true;
             self.set_notice("已隐藏到系统托盘；单击托盘图标可恢复窗口。", true);
@@ -917,6 +1052,22 @@ impl App {
 
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.waiting_for_previous_exit {
+            if ctx.input(|i| i.viewport().close_requested()) {
+                self.quitting = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
+            if let Some(handle) = try_open_instance_mutex() {
+                self.instance_mutex = Some(handle);
+                self.waiting_for_previous_exit = false;
+                self.auto_connect_once = self.wait_autostart_after_claim;
+                self.push_log("上一次 VPN 后台清理已完成，继续启动。");
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(100));
+                return;
+            }
+        }
         // Title-bar X means "hide to tray", not "exit": the tunnel lives in the
         // worker thread and must keep running while the window is hidden.
         if ctx.input(|i| i.viewport().close_requested()) && !self.quitting {
@@ -955,12 +1106,21 @@ impl eframe::App for App {
                 native_show_window();
             }
             if open_menu {
-                match show_tray_context_menu() {
+                let profile_items = self.tray_profile_items();
+                let disconnect_checked = self.worker.is_none() || self.phase == Phase::Disconnecting;
+                match show_tray_context_menu(&profile_items, disconnect_checked) {
                     Some(TrayMenuChoice::Show) => {
                         self.hidden_to_tray = false;
                         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                         native_show_window();
+                    }
+                    Some(TrayMenuChoice::Disconnect) => {
+                        self.tray_connect_pending = false;
+                        self.request_stop();
+                    }
+                    Some(TrayMenuChoice::ConnectProfile(index)) => {
+                        self.connect_profile_from_tray(index);
                     }
                     Some(TrayMenuChoice::Quit) => {
                         self.begin_quit(ctx);
@@ -972,22 +1132,6 @@ impl eframe::App for App {
         self.poll_events();
         self.sync_icons();
         if self.quitting {
-            // 后台最多等待 3 秒完成网络清理，3.8 秒仍未结束则强制收尾；期间界面持续重绘。
-            let timed_out = self
-                .quit_started_at
-                .is_some_and(|started| started.elapsed() >= Duration::from_millis(3800));
-            if timed_out {
-                if let Some(worker) = &self.worker {
-                    worker.kill_helper();
-                }
-            }
-            if self.worker.is_none() || timed_out {
-                self.tray.take();
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                ctx.request_repaint();
-            } else {
-                ctx.request_repaint_after(Duration::from_millis(50));
-            }
             return;
         }
         while let Ok(result) = self.update_rx.try_recv() {
@@ -1017,25 +1161,34 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        if self.quitting {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Progress);
+        if self.waiting_for_previous_exit {
             egui::CentralPanel::default().show(ui, |ui| {
                 ui.vertical_centered(|ui| {
                     ui.add_space(110.0);
-                    ui.add(egui::Spinner::new().size(38.0));
+                    ui.add(egui::Spinner::new().size(38.0).color(BLUE));
                     ui.add_space(18.0);
-                    ui.heading(RichText::new("正在退出…").size(26.0).strong().color(BLUE));
+                    ui.heading(RichText::new("正在等待上一次退出完成…").size(22.0).strong().color(BLUE));
                     ui.add_space(10.0);
-                    ui.label(RichText::new("正在断开 VPN 并恢复网络，完成后将自动关闭，无需重复点击。").size(15.0).color(GREY));
+                    ui.label(RichText::new("上一次 VPN 正在后台清理网络与路由（通常几秒内完成），完成后本窗口会自动进入主界面，无需重复双击。").size(14.0).color(GREY));
+                    if self.wait_exit_started_at.elapsed() >= Duration::from_secs(12) {
+                        ui.add_space(16.0);
+                        if ui.button("旧进程似乎卡住，点此直接打开").clicked() {
+                            self.waiting_for_previous_exit = false;
+                            self.auto_connect_once = self.wait_autostart_after_claim;
+                        }
+                    }
                 });
             });
+            return;
+        }
+        if self.quitting {
             return;
         }
         self.draw(ui);
         if self.auto_connect_once {
             self.auto_connect_once = false;
             if self.password.is_empty() {
-                self.set_notice("开机自动连接需要先在界面输入密码并勾选“保存账号和密码”。", false);
+                self.set_notice("开机自动连接需要先在界面输入密码并勾选“记住密码”。", false);
             } else {
                 self.start_connection();
             }
@@ -1269,31 +1422,45 @@ fn existing_window_is_easy_to_activate() -> bool {
     }
 }
 
-/// Claim the per-session mutex. Returns false when another instance owns it;
-/// in that case the mutex owner is activated and the new process must exit.
-fn claim_single_instance() -> bool {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InstanceClaim {
+    Acquired(usize),
+    ActivatedExisting,
+    WaitingPreviousExit,
+}
+
+/// Non-blocking mutex probe. Returns `Some(handle)` when acquired (kept open until
+/// process exit); returns `None` when another process currently owns it.
+fn try_open_instance_mutex() -> Option<usize> {
     use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
     use windows_sys::Win32::System::Threading::CreateMutexW;
 
-    // Also cover an older build that predates the named mutex, or a window
-    // created but not yet visible during the launch race.
-    if activate_existing_window() {
-        return false;
-    }
     let name = wide(SINGLE_INSTANCE_MUTEX);
     unsafe {
         let handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
         if handle.is_null() {
             // Fail open: a broken mutex must never prevent the VPN client from starting.
-            return true;
+            return Some(0);
         }
         if GetLastError() == ERROR_ALREADY_EXISTS {
             CloseHandle(handle);
-            activate_existing_window();
-            return false;
+            None
+        } else {
+            Some(handle as usize)
         }
-        // The handle is intentionally kept open until this process exits.
-        true
+    }
+}
+
+/// Distinguish a normally running instance (visible or hidden to tray, still owning
+/// its window) from one that already destroyed its window and is finishing network
+/// cleanup in the background.
+fn claim_single_instance() -> InstanceClaim {
+    if activate_existing_window() {
+        return InstanceClaim::ActivatedExisting;
+    }
+    match try_open_instance_mutex() {
+        Some(handle) => InstanceClaim::Acquired(handle),
+        None => InstanceClaim::WaitingPreviousExit,
     }
 }
 
@@ -1310,20 +1477,30 @@ fn is_maintenance_invocation(args: &[String]) -> bool {
 
 const TRAY_MENU_SHOW: usize = 1001;
 const TRAY_MENU_QUIT: usize = 1002;
+const TRAY_MENU_DISCONNECT: usize = 1003;
+const TRAY_MENU_PROFILE_BASE: usize = 2000;
+
+struct TrayProfileMenuItem {
+    label: String,
+    checked: bool,
+    enabled: bool,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TrayMenuChoice {
     Show,
+    Disconnect,
+    ConnectProfile(usize),
     Quit,
 }
 
 /// The `tray` crate only emits click events; use a native Win32 popup menu for
 /// the right-click menu. Returns `None` when the menu is cancelled.
-fn show_tray_context_menu() -> Option<TrayMenuChoice> {
+fn show_tray_context_menu(items: &[TrayProfileMenuItem], disconnect_checked: bool) -> Option<TrayMenuChoice> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, PostMessageW, SetForegroundWindow,
-        TrackPopupMenu, MF_SEPARATOR, MF_STRING, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-        WM_NULL,
+        TrackPopupMenu, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, TPM_NONOTIFY, TPM_RETURNCMD,
+        TPM_RIGHTBUTTON, WM_NULL,
     };
 
     let hwnd = main_window_handle();
@@ -1336,8 +1513,37 @@ fn show_tray_context_menu() -> Option<TrayMenuChoice> {
             return None;
         }
         let show = wide("显示主窗口");
+        let disconnect = wide("断开连接");
         let quit = wide("退出并断开连接");
         AppendMenuW(menu, MF_STRING, TRAY_MENU_SHOW, show.as_ptr());
+        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+        let disconnect_flags = if disconnect_checked {
+            MF_STRING | MF_CHECKED
+        } else {
+            MF_STRING
+        };
+        AppendMenuW(
+            menu,
+            disconnect_flags,
+            TRAY_MENU_DISCONNECT,
+            disconnect.as_ptr(),
+        );
+        for (index, item) in items.iter().enumerate() {
+            let mut flags = MF_STRING;
+            if item.checked {
+                flags |= MF_CHECKED;
+            }
+            if !item.enabled {
+                flags |= MF_GRAYED;
+            }
+            let label = wide(&item.label.replace('&', "&&"));
+            AppendMenuW(
+                menu,
+                flags,
+                TRAY_MENU_PROFILE_BASE + index,
+                label.as_ptr(),
+            );
+        }
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         AppendMenuW(menu, MF_STRING, TRAY_MENU_QUIT, quit.as_ptr());
 
@@ -1358,7 +1564,16 @@ fn show_tray_context_menu() -> Option<TrayMenuChoice> {
         PostMessageW(hwnd, WM_NULL, 0, 0);
         match command as usize {
             TRAY_MENU_SHOW => Some(TrayMenuChoice::Show),
+            TRAY_MENU_DISCONNECT => Some(TrayMenuChoice::Disconnect),
             TRAY_MENU_QUIT => Some(TrayMenuChoice::Quit),
+            id if id >= TRAY_MENU_PROFILE_BASE => {
+                let index = id - TRAY_MENU_PROFILE_BASE;
+                if index < items.len() {
+                    Some(TrayMenuChoice::ConnectProfile(index))
+                } else {
+                    None
+                }
+            }
             _ => None,
         }
     }
@@ -1416,7 +1631,12 @@ fn main() {
     if args.iter().any(|a| a == "--autostart-check") {
         std::process::exit(if autostart::is_enabled() { 0 } else { 1 });
     }
-    if !maintenance && !claim_single_instance() {
+    let claim = if maintenance {
+        InstanceClaim::Acquired(0)
+    } else {
+        claim_single_instance()
+    };
+    if claim == InstanceClaim::ActivatedExisting {
         return;
     }
     if let Ok(exe) = std::env::current_exe() {
@@ -1434,12 +1654,38 @@ fn main() {
         persist_window: false,
         ..Default::default()
     };
+    let exit_cleanup_thread = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let exit_cleanup_for_app = exit_cleanup_thread.clone();
     let result = eframe::run_native(
         "SSL VPN Lite",
         options,
-        Box::new(move |cc| Ok(Box::new(App::new(cc, autostart)))),
+        Box::new(move |cc| {
+            let mut app = App::new(cc, autostart);
+            app.exit_cleanup_thread = exit_cleanup_for_app;
+            match claim {
+                InstanceClaim::Acquired(handle) => app.instance_mutex = Some(handle),
+                InstanceClaim::WaitingPreviousExit => {
+                    app.waiting_for_previous_exit = true;
+                    app.wait_exit_started_at = Instant::now();
+                    app.wait_autostart_after_claim = autostart;
+                    app.auto_connect_once = false;
+                }
+                InstanceClaim::ActivatedExisting => {}
+            }
+            Ok(Box::new(app))
+        }),
     );
     if let Err(error) = result {
         show_message_box("SSL VPN Lite", &format!("界面启动失败：{error}"));
+    }
+    // 退出清理模式下窗口已销毁，主线程挂起等待后台守护线程收尾；守护线程最后会
+    // 通过 TerminateProcess 终止整个进程并释放互斥锁，不会走到这里返回。
+    let pending_cleanup = exit_cleanup_thread
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.take());
+    if let Some(handle) = pending_cleanup {
+        let _ = handle.join();
+        std::process::exit(0);
     }
 }

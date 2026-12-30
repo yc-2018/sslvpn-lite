@@ -76,9 +76,34 @@ jobs:
           name: sslvpn-lite-${{ github.ref_name }}-windows-x64
           path: release/sslvpn-lite.exe
 
+      - name: Generate release notes from CHANGELOG.md
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = "${{ github.ref_name }}"
+          $lines = Get-Content -Path CHANGELOG.md -Encoding UTF8
+          $start = -1
+          for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match "^##\s+$([regex]::Escape($tag))(\s|$)") { $start = $i + 1; break }
+          }
+          $notes = @()
+          if ($start -ge 0) {
+            for ($j = $start; $j -lt $lines.Count; $j++) {
+              if ($lines[$j] -match '^##\s+') { break }
+              $notes += $lines[$j]
+            }
+          }
+          $body = ($notes -join "`n").Trim()
+          if ([string]::IsNullOrWhiteSpace($body)) {
+            $body = "详见 [更新日志](CHANGELOG.md)。"
+          }
+          $header = "## 下载`n`n直接下载下方的 **sslvpn-lite.exe**（单文件版，已内嵌 VPN 核心与虚拟网卡驱动），双击即可运行。`n`n---`n`n"
+          Set-Content -Path release-notes.md -Value ($header + $body) -Encoding UTF8
+
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: release/sslvpn-lite.exe
-          generate_release_notes: true
+          body_path: release-notes.md
