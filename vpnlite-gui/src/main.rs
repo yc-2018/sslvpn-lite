@@ -120,6 +120,7 @@ struct App {
     update_status: Option<String>,
     update_url: Option<String>,
     update_waiting: bool,
+    pending_delete_profile_id: Option<String>,
 }
 
 impl App {
@@ -211,6 +212,7 @@ impl App {
             update_status: None,
             update_url: None,
             update_waiting: false,
+            pending_delete_profile_id: None,
         };
         if app.remember_password && !app.password.is_empty() {
             app.push_log("已从 Windows 凭据管理器载入保存的密码。");
@@ -900,7 +902,14 @@ impl App {
                         self.add_profile();
                     }
                     if delete_profile_clicked {
-                        self.delete_active_profile();
+                        if self.profiles.len() <= 1 {
+                            self.set_notice("至少保留一个配置。", false);
+                        } else if self.worker.is_none() {
+                            self.pending_delete_profile_id = self
+                                .profiles
+                                .get(self.active_profile)
+                                .map(|profile| profile.id.clone());
+                        }
                     }
                     ui.add_space(6.0);
 
@@ -1046,6 +1055,77 @@ impl App {
         if feedback_clicked { open_url(github::ISSUES_URL); }
         if release_clicked {
             if let Some(url) = &self.update_url { open_url(url); }
+        }
+
+        if let Some(target_id) = self.pending_delete_profile_id.clone() {
+            let target_index = self.profiles.iter().position(|p| p.id == target_id);
+            if let Some(target_index) = target_index {
+                let target_profile = &self.profiles[target_index];
+                let target_label = if target_profile.name.trim().is_empty() {
+                    if target_profile.host.trim().is_empty() {
+                        format!("配置 {}", target_index + 1)
+                    } else {
+                        target_profile.host.trim().to_string()
+                    }
+                } else {
+                    target_profile.name.trim().to_string()
+                };
+                let mut confirm_now = false;
+                let mut cancel_now = false;
+                egui::Window::new(RichText::new("确认删除配置").color(RED).strong())
+                    .collapsible(false)
+                    .resizable(false)
+                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    .show(ui.ctx(), |ui| {
+                        ui.set_min_width(340.0);
+                        ui.add_space(2.0);
+                        ui.label(
+                            RichText::new(format!("确定要删除配置「{target_label}」吗？"))
+                                .size(15.0)
+                                .strong(),
+                        );
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new(
+                                "该配置在 Windows 凭据管理器中保存的密码也会一并清除，删除后无法恢复。",
+                            )
+                            .size(13.0)
+                            .color(GREY),
+                        );
+                        ui.add_space(16.0);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new("确认删除").color(Color32::WHITE))
+                                        .fill(RED),
+                                )
+                                .clicked()
+                            {
+                                confirm_now = true;
+                            }
+                            ui.add_space(8.0);
+                            if ui.button("取消").clicked() {
+                                cancel_now = true;
+                            }
+                        });
+                    });
+                if confirm_now {
+                    self.pending_delete_profile_id = None;
+                    if self.active_profile != target_index {
+                        self.sync_active_profile();
+                        self.active_profile = target_index;
+                        self.load_active_profile();
+                    }
+                    self.delete_active_profile();
+                    if self.notice.is_none() {
+                        self.set_notice("已删除该配置。", true);
+                    }
+                } else if cancel_now || ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) {
+                    self.pending_delete_profile_id = None;
+                }
+            } else {
+                self.pending_delete_profile_id = None;
+            }
         }
     }
 }
